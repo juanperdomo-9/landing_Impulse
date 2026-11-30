@@ -21,9 +21,9 @@ services:
     startCommand: npm start
     healthCheckPath: /editor/api/health
     autoDeploy: true
-    domains:
-      - impulsastudiodigital.com.ar
-      - www.impulsastudiodigital.com.ar
+    # Dominios: se agregan a mano en Render (Settings → Custom Domains) cuando el servicio ya anda,
+    # después de quitarlos del servicio viejo. Así la web no queda caída mientras se construye este.
+    #   impulsastudiodigital.com.ar y www.impulsastudiodigital.com.ar
     envVars:
       - key: NODE_VERSION
         value: "22"
