@@ -3,10 +3,11 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { deleteSelection, setFormat } from "@/lib/actions";
-import { loadBrand, loadFont } from "@/lib/brand";
+import { loadFont, loadLibrary } from "@/lib/brand";
+import { installErrorReporting } from "@/lib/reportError";
 import { getPlayer } from "@/lib/player";
 import { openProject, saveCurrentProject } from "@/lib/projects";
-import { splitClipAt } from "@/lib/project";
+import { contentDuration, splitClipAt } from "@/lib/project";
 import { store, useEditor } from "@/lib/store";
 import type { Aspect, Fit } from "@/lib/types";
 import { useIsMobile } from "@/lib/useIsMobile";
@@ -14,10 +15,12 @@ import { withBase } from "@/lib/paths";
 import Chat from "./Chat";
 import ExportButton from "./ExportButton";
 import BrandLogo from "./BrandLogo";
-import { IconFolder, IconGift, IconRedo, IconSliders, IconSparkle, IconTimeline, IconUndo, IconUser } from "./Icons";
+import { IconFolder, IconGift, IconPen, IconRedo, IconSliders, IconSparkle, IconTimeline, IconUndo, IconUser } from "./Icons";
+import HelpButton from "./HelpButton";
 import MissingFiles from "./MissingFiles";
 import Toast from "./Toast";
 import Preview from "./Preview";
+import StartScreen from "./StartScreen";
 import SidePanel from "./SidePanel";
 import Timeline from "./Timeline";
 import TrialWelcome from "./TrialWelcome";
@@ -32,13 +35,25 @@ export interface EditorAccount {
 
 const DEFAULT_NAME = "Proyecto sin título";
 
+/** "IMG_20261026_234652.jpg" → "Video del 17 de noviembre"; real names like "promo verano.mp4" are kept. */
+function friendlyName(file: string) {
+  const base = file.replace(/\.[^.]+$/, "").replace(/\.(mp4|mov)$/i, "").trim();
+  const cameraLike =
+    /^(img|vid|pxl|mov|dsc|dji|gopr|screen|screenshot|screenrecorder|grabaci|whatsapp|signal|telegram)[\W_]/i.test(base) ||
+    /^video[\W_]*\d/i.test(base) ||
+    /\d{6,}/.test(base.replace(/\D/g, "").length >= 8 ? base : "");
+  if (!cameraLike && base.length >= 3) return base.slice(0, 60);
+  const today = new Date().toLocaleDateString("es-AR", { day: "numeric", month: "long" });
+  return `Video del ${today}`;
+}
+
 export default function Editor({ account, projectId }: { account?: EditorAccount; projectId?: string }) {
   const busy = useEditor((s) => s.busy);
   const aspect = useEditor((s) => s.project.aspect);
   const fit = useEditor((s) => s.project.fit);
   const canUndo = useEditor((s) => s.past.length > 0);
   const canRedo = useEditor((s) => s.future.length > 0);
-  const hasAssets = useEditor((s) => s.assets.length > 0);
+  const hasAssets = useEditor((s) => s.assets.length > 0 || contentDuration(s.project) > 0);
   const [chatOpen, setChatOpen] = useState(true);
   const isMobile = useIsMobile();
   // phone layout: one panel at a time under the video
@@ -48,7 +63,27 @@ export default function Editor({ account, projectId }: { account?: EditorAccount
   const projectName = useEditor((s) => s.projectName);
   const saveState = useEditor((s) => s.saveState);
   const opened = useRef(false);
-  const hasContent = useEditor((s) => s.assets.length > 0 || s.project.clips.length > 0);
+  const hasContent = useEditor((s) => s.assets.length > 0 || contentDuration(s.project) > 0);
+  const started = useEditor((s) => s.started);
+  const mode = useEditor((s) => s.mode);
+  const advanced = mode === "avanzado";
+
+  // simple / hand-editing mode is remembered on this device
+  useEffect(() => {
+    try {
+      if (localStorage.getItem("impulsa-mode") === "avanzado") store.set({ mode: "avanzado" });
+    } catch {
+      /* storage blocked */
+    }
+  }, []);
+  useEffect(() => {
+    try {
+      localStorage.setItem("impulsa-mode", mode);
+    } catch {
+      /* storage blocked */
+    }
+  }, [mode]);
+  const toggleMode = () => store.set({ mode: advanced ? "simple" : "avanzado", started: true });
   const saveLabel =
     saveState === "saving"
       ? "Guardando…"
@@ -71,7 +106,7 @@ export default function Editor({ account, projectId }: { account?: EditorAccount
         if (!ok) {
           store.set({ projectId: null, saveState: "idle" });
           window.history.replaceState(null, "", withBase("/"));
-          alert("No encontramos ese proyecto. Empezamos uno nuevo.");
+          store.set({ toast: "No encontramos ese proyecto. Empezamos uno nuevo." });
         }
       });
     }
@@ -89,9 +124,10 @@ export default function Editor({ account, projectId }: { account?: EditorAccount
         s.assets !== last.assets ||
         s.missingAssets !== last.missingAssets ||
         s.activeRefs !== last.activeRefs ||
+        s.versions !== last.versions ||
         s.projectName !== last.projectName;
       last = s;
-      if (!changed || (!s.assets.length && !s.project.clips.length)) return;
+      if (!changed || (!s.assets.length && contentDuration(s.project) <= 0)) return;
       if (s.busy === "Abriendo proyecto…") return;
       if (timer) clearTimeout(timer);
       if (s.saveState !== "saving") store.set({ saveState: "saving" });
@@ -100,7 +136,7 @@ export default function Editor({ account, projectId }: { account?: EditorAccount
         const st = store.get();
         if (st.projectName === DEFAULT_NAME) {
           const first = st.assets.find((a) => a.kind === "video") ?? st.assets[0];
-          if (first) store.set({ projectName: first.name.replace(/\.[^.]+$/, "").slice(0, 60) });
+          if (first) store.set({ projectName: friendlyName(first.name) });
         }
         const isNew = !store.get().projectId;
         try {
@@ -128,16 +164,39 @@ export default function Editor({ account, projectId }: { account?: EditorAccount
       setMTab("ia");
     };
     window.addEventListener("impulsa-chat", open);
-    return () => window.removeEventListener("impulsa-chat", open);
+    window.addEventListener("impulsa-chat-prefill", open);
+    return () => {
+      window.removeEventListener("impulsa-chat", open);
+      window.removeEventListener("impulsa-chat-prefill", open);
+    };
   }, []);
 
+  useEffect(() => installErrorReporting(), []);
+
   useEffect(() => {
-    loadBrand().then((brand) => {
-      if (!brand) return;
-      store.set({ brand });
-      loadFont(brand.font);
-    });
+    loadLibrary().then((lib) => store.set({ brands: lib.brands, refs: lib.references }));
   }, []);
+
+  // the brand of the open project (each project can be for a different brand)
+  const brandId = useEditor((s) => s.project.brandId);
+  const brands = useEditor((s) => s.brands);
+  useEffect(() => {
+    const b = brandId ? (brands.find((x) => x.id === brandId) ?? null) : null;
+    store.set({ brand: b });
+    if (b) {
+      loadFont(b.font, b.fonts ?? []);
+      if (b.titleFont) loadFont(b.titleFont, b.fonts ?? []);
+    }
+  }, [brandId, brands]);
+
+  // the video's typography (also when opening a saved project); re-render once it is ready
+  const projectFont = useEditor((s) => s.project.font);
+  const brandFonts = useEditor((s) => s.brand?.fonts);
+  const textFonts = useEditor((s) => [...new Set(s.project.overlays.map((o) => o.font).filter(Boolean))].join("|"));
+  useEffect(() => {
+    const names = [projectFont, ...textFonts.split("|")].filter((x): x is string => !!x);
+    for (const n of names) loadFont(n, brandFonts ?? []).then(() => getPlayer()?.seek(store.get().time));
+  }, [projectFont, textFonts, brandFonts]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -158,6 +217,8 @@ export default function Editor({ account, projectId }: { account?: EditorAccount
         deleteSelection();
       } else if (e.key.toLowerCase() === "s" && !mod) {
         store.edit((p) => splitClipAt(p, store.get().time));
+      } else if (e.key.toLowerCase() === "f" && !mod) {
+        window.dispatchEvent(new Event("impulsa-fullscreen"));
       } else if (e.key === "ArrowLeft") {
         getPlayer()?.seek(store.get().time - (e.shiftKey ? 1 : 1 / 30));
       } else if (e.key === "ArrowRight") {
@@ -198,12 +259,18 @@ export default function Editor({ account, projectId }: { account?: EditorAccount
           <span className={`px-1 text-[10px] ${saveState === "error" ? "text-red-300" : "text-[var(--muted)]"}`}>{saveLabel}</span>
         </div>
         <div className="mx-1 hidden h-6 w-px bg-[var(--line)] md:block" />
-        <button className="btn !px-2.5 md:!px-3" disabled={!canUndo} onClick={() => store.undo()} title="Deshacer (Ctrl+Z)" aria-label="Deshacer">
-          <IconUndo />
-        </button>
-        <button className="btn !px-2.5 md:!px-3" disabled={!canRedo} onClick={() => store.redo()} title="Rehacer (Ctrl+Shift+Z)" aria-label="Rehacer">
-          <IconRedo />
-        </button>
+        {started && (
+          <>
+            <button className="btn !px-2.5 md:!px-3" disabled={!canUndo} onClick={() => store.undo()} title="Deshacer (Ctrl+Z)" aria-label="Deshacer">
+              <IconUndo />
+            </button>
+            <button className="btn !px-2.5 md:!px-3" disabled={!canRedo} onClick={() => store.redo()} title="Rehacer (Ctrl+Shift+Z)" aria-label="Rehacer">
+              <IconRedo />
+            </button>
+          </>
+        )}
+        {advanced && started && (
+        <>
         <select
           className="input !w-auto max-w-[96px] md:max-w-none"
           value={aspect}
@@ -225,6 +292,17 @@ export default function Editor({ account, projectId }: { account?: EditorAccount
           <option value="cover">Llenar (recortar)</option>
           <option value="contain">Ajustar (bandas)</option>
         </select>
+        </>
+        )}
+        {started && (
+          <button
+            className={`btn !px-2.5 md:!px-3 ${advanced ? "" : "!border-[var(--accent)]/50"}`}
+            onClick={toggleMode}
+            title={advanced ? "Volver a la vista simple: video y asistente" : "Mostrar las herramientas para editar a mano"}
+          >
+            {advanced ? <IconSparkle /> : <IconPen />} <span className="hidden sm:inline">{advanced ? "Vista simple" : "Editar a mano"}</span>
+          </button>
+        )}
         <div className="flex-1" />
         {busy && (
           <div className="hidden items-center gap-2 truncate text-xs text-[var(--muted)] md:flex">
@@ -232,10 +310,10 @@ export default function Editor({ account, projectId }: { account?: EditorAccount
             <span className="truncate">{busy}</span>
           </div>
         )}
-        <button className="btn !hidden md:!inline-flex" onClick={() => setChatOpen((v) => !v)} aria-label="Asistente IA">
+        <button className={`btn !hidden ${advanced && started ? "md:!inline-flex" : ""}`} onClick={() => setChatOpen((v) => !v)} aria-label="Asistente IA">
           <IconSparkle /> <span className="hidden md:inline">Asistente IA</span>
         </button>
-        <ExportButton disabled={!hasAssets} />
+        {started && <ExportButton disabled={!hasAssets} />}
         {account?.trialDaysLeft != null && (
           <button
             className="btn !border-[var(--sun)]/40 text-[var(--sun)]"
@@ -248,6 +326,9 @@ export default function Editor({ account, projectId }: { account?: EditorAccount
             <span className="sm:hidden">d</span>
           </button>
         )}
+        <span className="hidden md:contents">
+          <HelpButton />
+        </span>
         {account && (
           <Link href="/cuenta" className="btn !px-2.5 md:!px-3" title={account.email} aria-label="Mi cuenta">
             <IconUser /> <span className="hidden xl:inline">Mi cuenta</span>
@@ -265,6 +346,7 @@ export default function Editor({ account, projectId }: { account?: EditorAccount
           onChange={(e) => store.set({ projectName: e.target.value || DEFAULT_NAME })}
         />
         <span className={`shrink-0 text-[11px] ${saveState === "error" ? "text-red-300" : "text-[var(--muted)]"}`}>{saveLabel}</span>
+        <HelpButton compact />
       </div>
       {busy && (
         <div className="flex shrink-0 items-center gap-2 border-b border-[var(--line)] px-3 py-1.5 text-xs text-[var(--muted)] md:hidden">
@@ -275,47 +357,57 @@ export default function Editor({ account, projectId }: { account?: EditorAccount
 
       <MissingFiles />
 
-      {isMobile ? (
+      {!started ? (
+        <>
+          <StartScreen />
+          {/* the assistant stays mounted (hidden) so the start screen can hand it the request */}
+          <div className="hidden">
+            <Chat usage={account ? { used: account.used, limit: account.limit } : undefined} />
+          </div>
+        </>
+      ) : isMobile ? (
         <>
           <div className="flex min-h-0 flex-[1_1_42%] flex-col">
-            <Preview />
+            <Preview simple={!advanced} />
           </div>
           <div className={`min-h-0 flex-[1_1_58%] border-t border-[var(--line)] ${picking ? "pointer-events-none opacity-40" : ""}`}>
             {/* the chat stays mounted so the conversation is kept when switching tabs */}
-            <div className={mTab === "ia" ? "flex h-full" : "hidden"}>
+            <div className={!advanced || mTab === "ia" ? "flex h-full" : "hidden"}>
               <Chat usage={account ? { used: account.used, limit: account.limit } : undefined} />
             </div>
-            {mTab === "tools" && <SidePanel mobile />}
-            {mTab === "timeline" && <Timeline mobile />}
+            {advanced && mTab === "tools" && <SidePanel mobile />}
+            {advanced && mTab === "timeline" && <Timeline mobile />}
           </div>
-          <nav className="grid shrink-0 grid-cols-3 border-t border-[var(--line)] bg-[var(--panel)] pb-[env(safe-area-inset-bottom)]">
-            {(
-              [
-                ["ia", <IconSparkle key="ia" size={20} />, "IA"],
-                ["tools", <IconSliders key="tools" size={20} />, "Editar"],
-                ["timeline", <IconTimeline key="timeline" size={20} />, "Línea de tiempo"],
-              ] as const
-            ).map(([id, icon, label]) => (
-              <button
-                key={id}
-                onClick={() => setMTab(id)}
-                className={`flex flex-col items-center gap-0.5 py-2 text-[11px] font-semibold ${mTab === id ? "text-[var(--sun)]" : "text-[var(--muted)]"}`}
-              >
-                <span className={mTab === id ? "" : "opacity-70"}>{icon}</span>
-                {label}
-              </button>
-            ))}
-          </nav>
+          {advanced && (
+            <nav className="grid shrink-0 grid-cols-3 border-t border-[var(--line)] bg-[var(--panel)] pb-[env(safe-area-inset-bottom)]">
+              {(
+                [
+                  ["ia", <IconSparkle key="ia" size={20} />, "IA"],
+                  ["tools", <IconSliders key="tools" size={20} />, "Herramientas"],
+                  ["timeline", <IconTimeline key="timeline" size={20} />, "Línea de tiempo"],
+                ] as const
+              ).map(([id, icon, label]) => (
+                <button
+                  key={id}
+                  onClick={() => setMTab(id)}
+                  className={`flex flex-col items-center gap-0.5 py-2 text-[11px] font-semibold ${mTab === id ? "text-[var(--sun)]" : "text-[var(--muted)]"}`}
+                >
+                  <span className={mTab === id ? "" : "opacity-70"}>{icon}</span>
+                  {label}
+                </button>
+              ))}
+            </nav>
+          )}
         </>
       ) : (
         <div className="flex min-h-0 flex-1">
-          <SidePanel />
+          {advanced && <SidePanel />}
           <main className="flex min-w-0 flex-1 flex-col">
-            <Preview />
-            <Timeline />
+            <Preview simple={!advanced} />
+            {advanced && <Timeline />}
           </main>
           {/* kept mounted when hidden so other panels can still send it messages */}
-          <div className={chatOpen ? "contents" : "hidden"}>
+          <div className={chatOpen || !advanced ? "contents" : "hidden"}>
             <Chat usage={account ? { used: account.used, limit: account.limit } : undefined} />
           </div>
         </div>

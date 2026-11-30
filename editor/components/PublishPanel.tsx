@@ -2,9 +2,11 @@
 
 import { withBase } from "@/lib/paths";
 import { useState } from "react";
+import { reportError } from "@/lib/reportError";
 import { describeProject, transcriptForAI } from "@/lib/actions";
 import { describeBrand } from "@/lib/brand";
 import { transcribeTimeline } from "@/lib/media";
+import { contentDuration } from "@/lib/project";
 import { store, useEditor } from "@/lib/store";
 import Field from "./Field";
 
@@ -12,7 +14,7 @@ const PLATFORMS = ["Instagram", "TikTok", "Facebook", "Estado de WhatsApp"];
 
 export default function PublishPanel() {
   const brand = useEditor((s) => s.brand);
-  const hasVideo = useEditor((s) => s.project.clips.length > 0);
+  const hasVideo = useEditor((s) => contentDuration(s.project) > 0);
   const transcribed = useEditor((s) => s.project.clips.some((c) => !!s.transcripts[c.assetId]));
   const [platform, setPlatform] = useState("Instagram");
   const [notes, setNotes] = useState("");
@@ -49,6 +51,7 @@ export default function PublishPanel() {
       if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
       setText(data.text);
     } catch (e) {
+      reportError("texto para publicar", e);
       setError((e as Error).message);
     } finally {
       setBusy(false);
@@ -72,8 +75,8 @@ export default function PublishPanel() {
       </p>
       {!brand?.name && (
         <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2 text-[11px] text-amber-200">
-          Consejo: completa tu <b>Kit de marca</b> (pestaña Marca) para que el texto use tu tono, tus datos de contacto y
-          tus hashtags.
+          Consejo: elegí en la pestaña <b>Marca</b> para qué marca es este video, así el texto usa su tono, sus datos de
+          contacto y sus hashtags.
         </p>
       )}
       <Field label="¿Dónde lo vas a publicar?">

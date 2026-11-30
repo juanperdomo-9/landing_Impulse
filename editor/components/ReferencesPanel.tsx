@@ -2,6 +2,7 @@
 
 import { withBase } from "@/lib/paths";
 import { useState } from "react";
+import { reportError } from "@/lib/reportError";
 import { uid } from "@/lib/project";
 import { analyzeVideo, chatSend, saveReferences } from "@/lib/references";
 import { store, useEditor } from "@/lib/store";
@@ -11,7 +12,7 @@ import Field from "./Field";
 const EMPTY: StyleRef[] = [];
 
 export default function ReferencesPanel() {
-  const refs = useEditor((s) => s.brand?.references ?? EMPTY);
+  const refs = useEditor((s) => s.refs ?? EMPTY);
   const active = useEditor((s) => s.activeRefs);
   const hasVideo = useEditor((s) => s.project.clips.length > 0);
   const [file, setFile] = useState<File | null>(null);
@@ -69,6 +70,7 @@ export default function ReferencesPanel() {
       setLink("");
       setOpen(ref.id);
     } catch (e) {
+      reportError("referencias", e);
       setError((e as Error).message);
     } finally {
       setProgress("");

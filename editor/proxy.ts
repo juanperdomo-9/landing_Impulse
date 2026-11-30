@@ -32,8 +32,9 @@ export async function proxy(request: NextRequest) {
   } = await sb.auth.getUser();
 
   const path = request.nextUrl.pathname;
-  // "/" is the editor itself (a saved project opens with ?p=); "/editor" is its old address (redirects to "/")
-  const protectedPage = path === "/" || ["/editor", "/cuenta", "/admin", "/proyectos"].some((p) => path === p || path.startsWith(`${p}/`));
+  // "/" is the editor itself (a saved project opens with ?p=); "/editor" is its old address (redirects to "/").
+  // /admin has its own login (admin e-mail + ADMIN_PASSWORD)
+  const protectedPage = path === "/" || ["/editor", "/cuenta", "/proyectos"].some((p) => path === p || path.startsWith(`${p}/`));
   if (!user && protectedPage) {
     return NextResponse.redirect(publicUrl(`/login?next=${encodeURIComponent(path + request.nextUrl.search)}`));
   }

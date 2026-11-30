@@ -65,7 +65,10 @@ Render pide las claves secretas antes del primer despliegue; el resto ya viene c
 | `AI_MONTHLY_LIMIT` | Instrucciones a la IA por cliente por mes (ej. `200`) |
 | `TRIAL_DAYS` | Días de prueba gratis desde que se registran (por defecto `3`; `0` = sin prueba) |
 | `TRIAL_AI_LIMIT` | Créditos de IA durante la prueba (por defecto `20`) |
+| `NEXT_PUBLIC_SUPPORT_WHATSAPP` | Tu WhatsApp de soporte con código de país, sin + ni espacios (ej. `5491123456789`); aparece en «❓ Ayuda» |
+| `NEXT_PUBLIC_SUPPORT_EMAIL` | Opcional: mail de soporte que aparece en «❓ Ayuda» |
 | `ADMIN_EMAILS` | Tu mail (para entrar al panel `/admin`). Varios, separados por coma |
+| `ADMIN_PASSWORD` | Contraseña que pide el panel `/admin` (además del mail). Sin esta variable el panel queda bloqueado |
 | `NEXT_PUBLIC_SITE_URL` | La dirección de tu web, sin `/editor` (`https://impulsastudiodigital.com.ar`) |
 
 Las variables que empiezan con `NEXT_PUBLIC_` se graban al compilar: si cambias alguna, usa **Manual Deploy → Deploy latest commit**.
@@ -97,3 +100,44 @@ La landing se edita en Django (`core/templates/`) y se publica con `python manag
 - **Claude (la IA)**: con el modelo Haiku, cada instrucción cuesta una fracción de centavo de dólar; con el
   límite de 200 instrucciones por cliente por mes, un cliente que use todo su límite te cuesta como máximo unos 2 dólares al mes (medio centavo a 1 centavo por instrucción).
 - **Mercado Pago**: cobra su comisión habitual por cada pago recibido.
+
+## Entrenar a la IA
+
+En `/admin` tienes dos herramientas:
+
+- **🧠 Reglas de la IA:** escribe cómo quieres que edite (ej. "subtítulos de máximo 3 palabras, en mayúsculas").
+  La IA las sigue desde el siguiente pedido, para todos los usuarios.
+- **💬 Opiniones sobre la IA:** lo que los usuarios marcan con 👍 / 👎 debajo de cada respuesta del chat.
+  Usa los 👎 para descubrir qué reglas agregar.
+
+(Necesitan las tablas `app_settings` y `ai_feedback` de `supabase/schema.sql`.)
+
+## Voces naturales (voz en off)
+
+Sin configurar nada, la voz en off usa una voz básica gratuita (suena robótica). Para voces naturales:
+
+1. Crea una cuenta en <https://elevenlabs.io> y elige un plan (el Starter alcanza para empezar).
+2. En **Voices → Voice Library** busca voces en español (filtra por idioma *Spanish* y acento, por ejemplo
+   *Mexican* o *Latin American*) y pulsa **Add to my voices** en las que te gusten. Esas son las que verán tus clientes.
+3. En **Developers → API Keys** crea una clave y pégala en Vercel como `ELEVENLABS_API_KEY`.
+   Opcional: `ELEVENLABS_VOICE_ID` con el Voice ID de la voz que quieres por defecto.
+4. Redeploy.
+
+Cada voz natural gasta créditos de IA del cliente: 1 crédito cada 200 letras (un video de 40 segundos ≈ 3 créditos).
+
+## Ingreso de clientes
+
+La pantalla de ingreso ofrece **mail y contraseña** (con "Crear cuenta" y "¿Olvidaste tu contraseña?"),
+el **enlace por mail** como alternativa y, si lo activas, **Entrar con Google**.
+
+- **Confirmación de mail al crear cuenta:** en Supabase → **Authentication → Sign In / Providers → Email**,
+  la opción **Confirm email** decide si al crear la cuenta hay que abrir un mail antes de entrar. Desactivada,
+  entran al instante (más cómodo, pero cualquiera puede registrarse con un mail inventado y usar la prueba gratis).
+- **Entrar con Google:**
+  1. En <https://console.cloud.google.com> crea un proyecto → **APIs y servicios → Pantalla de consentimiento
+     de OAuth** (tipo *Externo*, nombre de la app y tu mail) → **Credenciales → Crear credenciales → ID de cliente
+     de OAuth** → tipo *Aplicación web*.
+  2. En **URI de redireccionamiento autorizados** pon `https://TU-PROYECTO.supabase.co/auth/v1/callback`
+     (la Project URL de Supabase + `/auth/v1/callback`). Crea y copia el **ID de cliente** y el **Secreto**.
+  3. En Supabase → **Authentication → Sign In / Providers → Google**: actívalo, pega el ID y el secreto y guarda.
+  4. En Vercel agrega `NEXT_PUBLIC_GOOGLE_LOGIN` = `1` y haz Redeploy.

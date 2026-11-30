@@ -47,6 +47,15 @@ export const SUBTITLE_PRESETS: Record<SubtitlePreset, Omit<SubtitleStyle, "prese
     background: false,
     wordsPerCue: 7,
   },
+  viral: {
+    fontSize: 62,
+    color: "#ffffff",
+    highlight: "#d4ff3a",
+    position: "middle",
+    uppercase: true,
+    background: false,
+    wordsPerCue: 3,
+  },
   neon: {
     fontSize: 48,
     color: "#67e8f9",
@@ -72,6 +81,7 @@ export function emptyProject(): Project {
     cues: [],
     subtitleStyle: subtitleStyle("tiktok"),
     effects: [],
+    motions: [],
   };
 }
 
@@ -100,7 +110,11 @@ export function contentDuration(p: Project): number {
   let d = totalDuration(p);
   if (p.clips.length === 0) {
     for (const o of p.overlays) d = Math.max(d, o.end);
-    for (const a of p.audio) d = Math.max(d, a.start + a.duration);
+    for (const a of p.audio) if (!a.loop) d = Math.max(d, a.start + a.duration);
+    for (const m of p.motions ?? []) d = Math.max(d, m.end);
+    for (const c of p.cues) d = Math.max(d, c.end);
+    // background music alone doesn't set the length (it loops), unless it's the only thing there
+    if (d === 0) for (const a of p.audio) d = Math.max(d, a.start + a.duration);
   }
   return d;
 }
@@ -201,7 +215,7 @@ export function removeRanges(p: Project, rangesIn: Range[]): Project {
 
   const audio = p.audio
     .map((a) => {
-      if (a.kind === "sfx") {
+      if (a.kind === "sfx" || a.kind === "voice") {
         const inside = ranges.some((r) => a.start >= r.start && a.start < r.end);
         return inside ? null : { ...a, start: map(a.start) };
       }
@@ -217,6 +231,7 @@ export function removeRanges(p: Project, rangesIn: Range[]): Project {
     overlays: span(p.overlays),
     cues: span(p.cues),
     effects: span(p.effects),
+    motions: span(p.motions ?? []),
     audio,
   };
 }
@@ -405,7 +420,7 @@ export function positionToXY(pos: string): { x: number; y: number } {
   }
 }
 
-export type SlotKind = "image" | "text" | "effect" | "sfx";
+export type SlotKind = "image" | "text" | "effect" | "sfx" | "motion";
 
 /**
  * Where the next item of a kind goes: right after the last item of that kind already in the video
@@ -420,7 +435,9 @@ export function nextSlot(
 ): { start: number; end: number; full: boolean } {
   const dur = totalDuration(p);
   const ends =
-    kind === "effect"
+    kind === "motion"
+      ? (p.motions ?? []).filter((m) => !(dur > 0 && m.end - m.start >= dur * 0.9)).map((m) => m.end)
+      : kind === "effect"
       ? p.effects.map((e) => e.end)
       : kind === "sfx"
         ? p.audio.filter((a) => a.kind === "sfx").map((a) => a.start + a.duration)

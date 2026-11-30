@@ -4,20 +4,35 @@ import { useEffect, useRef, useState } from "react";
 import { addFiles } from "@/lib/media";
 import { getPlayer, Player, setPlayer } from "@/lib/player";
 import AddMenu from "./AddMenu";
+import VersionsBar from "./VersionsBar";
+import VoiceRecorder from "./VoiceRecorder";
+import { setBackground, setFormat } from "@/lib/actions";
 import { canvasSize, contentDuration, fmt } from "@/lib/project";
 import { overlayBounds } from "@/lib/render";
 import { store, useEditor } from "@/lib/store";
 import { IconUpload } from "./Icons";
 import type { Project } from "@/lib/types";
 
-export default function Preview() {
+/** Starts a video made only with animated elements, voice-over and subtitles (no footage). */
+function startWithoutFootage() {
+  setFormat({ aspect: "9:16" });
+  setBackground({});
+  window.dispatchEvent(
+    new CustomEvent("impulsa-chat-prefill", {
+      detail: "Armame un video sin grabar para Instagram de unos 30 segundos sobre ",
+    }),
+  );
+}
+
+export default function Preview({ simple = false }: { simple?: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const time = useEditor((s) => s.time);
   const playing = useEditor((s) => s.playing);
   const aspect = useEditor((s) => s.project.aspect);
   const duration = useEditor((s) => contentDuration(s.project));
-  const empty = useEditor((s) => s.assets.length === 0 && s.missingAssets.length === 0);
+  // nothing to show yet: no files and nothing on the timeline (videos without footage count as content)
+  const empty = useEditor((s) => s.assets.length === 0 && s.missingAssets.length === 0 && contentDuration(s.project) <= 0);
   const waitingFiles = useEditor((s) => s.assets.length === 0 && s.missingAssets.length > 0);
   const picking = useEditor((s) => !!s.eyedropper);
   const [hoverColor, setHoverColor] = useState<string | null>(null);
@@ -30,6 +45,34 @@ export default function Preview() {
     return () => window.removeEventListener("keydown", esc);
   }, [picking]);
   const [box, setBox] = useState({ w: 0, h: 0 });
+
+  // big preview: real fullscreen when the browser allows it, otherwise the preview fills the window
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [big, setBig] = useState(false);
+  const toggleBig = async () => {
+    if (document.fullscreenElement) return void document.exitFullscreen().catch(() => setBig(false));
+    if (big) return setBig(false);
+    try {
+      await rootRef.current!.requestFullscreen();
+    } catch {
+      setBig(true);
+    }
+  };
+  const toggleRef = useRef(toggleBig);
+  toggleRef.current = toggleBig;
+  useEffect(() => {
+    const onFs = () => setBig(!!document.fullscreenElement);
+    const onToggle = () => toggleRef.current();
+    const onEsc = (e: KeyboardEvent) => e.key === "Escape" && !document.fullscreenElement && setBig(false);
+    document.addEventListener("fullscreenchange", onFs);
+    window.addEventListener("impulsa-fullscreen", onToggle);
+    window.addEventListener("keydown", onEsc);
+    return () => {
+      document.removeEventListener("fullscreenchange", onFs);
+      window.removeEventListener("impulsa-fullscreen", onToggle);
+      window.removeEventListener("keydown", onEsc);
+    };
+  }, []);
   const [dragOver, setDragOver] = useState(false);
 
   useEffect(() => {
@@ -54,7 +97,7 @@ export default function Preview() {
   const scale = Math.min((box.w - 16) / w, (box.h - 16) / h) || 0;
 
   // drag overlays directly on the preview
-  const drag = useRef<{ id: string; dx: number; dy: number; before: Project } | null>(null);
+  const drag = useRef<{ id: string; dx: number; dy: number; before: Project; motion?: boolean } | null>(null);
   const toCanvas = (e: React.PointerEvent) => {
     const r = canvasRef.current!.getBoundingClientRect();
     return { x: ((e.clientX - r.left) / r.width) * w, y: ((e.clientY - r.top) / r.height) * h };
@@ -71,6 +114,20 @@ export default function Preview() {
       s.eyedropper.apply(hex);
       store.set({ eyedropper: null });
       return;
+    }
+    // animated elements are on top: approximate box around their center
+    const motions = (s.project.motions ?? []).filter((m) => s.time >= m.start && s.time < m.end);
+    for (let i = motions.length - 1; i >= 0; i--) {
+      const m = motions[i];
+      const k = (Math.min(w, h) / 720) * m.size;
+      const hw = m.type === "emoji" ? 90 * k : Math.min(w * 0.46, 330 * k);
+      const hh = (m.type === "titulo_animado" ? 70 : m.type === "lista" ? 140 : m.type === "cierre" ? 170 : m.type === "emoji" ? 90 : 80) * k;
+      if (Math.abs(pt.x - m.x * w) <= hw && Math.abs(pt.y - m.y * h) <= hh) {
+        drag.current = { id: m.id, dx: pt.x - m.x * w, dy: pt.y - m.y * h, before: s.project, motion: true };
+        store.set({ selection: { kind: "motion", id: m.id } });
+        (e.target as HTMLElement).setPointerCapture(e.pointerId);
+        return;
+      }
     }
     const ctx = canvasRef.current!.getContext("2d")!;
     const imgs = getPlayer()?.images ?? new Map();
@@ -105,7 +162,9 @@ export default function Preview() {
     const x = Math.min(1, Math.max(0, (pt.x - d.dx) / w));
     const y = Math.min(1, Math.max(0, (pt.y - d.dy) / h));
     store.set((s) => ({
-      project: { ...s.project, overlays: s.project.overlays.map((o) => (o.id === d.id ? { ...o, x, y } : o)) },
+      project: d.motion
+        ? { ...s.project, motions: (s.project.motions ?? []).map((o) => (o.id === d.id ? { ...o, x, y } : o)) }
+        : { ...s.project, overlays: s.project.overlays.map((o) => (o.id === d.id ? { ...o, x, y } : o)) },
     }));
   };
   const onUp = () => {
@@ -117,7 +176,10 @@ export default function Preview() {
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div
+      ref={rootRef}
+      className={big ? "fixed inset-0 z-50 flex flex-col bg-[#07070c]" : "flex min-h-0 flex-1 flex-col"}
+    >
       <div
         ref={boxRef}
         className={`relative flex min-h-0 flex-1 items-center justify-center bg-[#07070c] ${dragOver ? "ring-2 ring-[var(--accent)] ring-inset" : ""}`}
@@ -172,6 +234,17 @@ export default function Preview() {
               También fotos (logos, imágenes) y música. Todo se procesa en tu navegador.
             </div>
             <span className="btn btn-primary mt-2">Elegir archivos</span>
+            <button
+              type="button"
+              className="mt-1 rounded-xl border border-[var(--accent)]/50 bg-[var(--accent)]/10 px-4 py-2 text-sm font-semibold hover:bg-[var(--accent)]/20"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                startWithoutFootage();
+              }}
+            >
+              ✨ O pedile a la IA un video sin grabar
+            </button>
             <input
               type="file"
               multiple
@@ -193,6 +266,7 @@ export default function Preview() {
           </button>
         )}
       </div>
+      <VersionsBar />
       {/* seek bar: drag to move back and forth through the video */}
       <div className="shrink-0 border-t border-[var(--line)] px-3 pt-2 md:px-4">
         <input
@@ -215,14 +289,26 @@ export default function Preview() {
         <button className="btn btn-primary w-12 justify-center" onClick={() => getPlayer()?.toggle()} title="Reproducir (Espacio)">
           {playing ? "❚❚" : "▶"}
         </button>
-        <AddMenu />
-        <span className="font-mono text-sm tabular-nums">
+        {!simple && <AddMenu />}
+        {!simple && <VoiceRecorder />}
+        <span className="font-mono text-xs whitespace-nowrap tabular-nums sm:text-sm">
           {fmt(time)} <span className="text-[var(--muted)]">/ {fmt(duration)}</span>
         </span>
         <div className="flex-1" />
-        <span className="hidden text-xs text-[var(--muted)] lg:inline">
-          Espacio: reproducir · S: dividir clip · Supr: borrar · ←/→: mover · arrastra textos e imágenes en el visor
-        </span>
+        {!big && (
+          <span className="hidden text-xs text-[var(--muted)] 2xl:inline">
+            Espacio: reproducir · S: dividir clip · Supr: borrar · ←/→: mover · F: pantalla completa
+          </span>
+        )}
+        <button
+          className="btn"
+          onClick={toggleBig}
+          disabled={empty}
+          title={big ? "Salir de pantalla completa (Esc)" : "Pantalla completa (F)"}
+        >
+          {big ? "✕ Salir" : "⛶"}
+          <span className="hidden sm:inline">{big ? "" : " Agrandar"}</span>
+        </button>
       </div>
     </div>
   );

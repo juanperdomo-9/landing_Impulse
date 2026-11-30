@@ -1,11 +1,14 @@
 "use client";
 
 import * as A from "./actions";
-import { applyBrand } from "./brand";
-import { WHISPER_MODELS } from "./media";
+import { applyEditStyle } from "./applyStyle";
+import { applyBrand, chooseProjectBrand, describeBrand, findBrandByName } from "./brand";
+import { addGeneratedMusic, WHISPER_MODELS } from "./media";
 import { getPlayer } from "./player";
-import { totalDuration } from "./project";
+import { contentDuration } from "./project";
 import { store } from "./store";
+import { saveVersion } from "./versions";
+import { narrateSubtitles, narrateText, type OriginalAudio } from "./tts";
 
 type Input = Record<string, unknown>;
 const ranges = (v: unknown) =>
@@ -20,8 +23,8 @@ export type ToolOutput =
 /** Frames of the edited video at the given times, labeled, ready to show the AI. */
 export async function framesForAI(times: number[], maxSide = 360): Promise<Exclude<ToolOutput, string>> {
   const player = getPlayer();
-  const dur = totalDuration(store.get().project);
-  if (!player || dur <= 0) return [{ type: "text", text: "No hay video en la línea de tiempo." }];
+  const dur = contentDuration(store.get().project);
+  if (!player || dur <= 0) return [{ type: "text", text: "Todavía no hay nada en la línea de tiempo." }];
   const ts = times.map((t) => Math.min(Math.max(0, t), Math.max(0, dur - 0.05)));
   const frames = await player.renderFrames(ts, maxSide);
   return frames.flatMap((f) => [
@@ -32,7 +35,7 @@ export async function framesForAI(times: number[], maxSide = 360): Promise<Exclu
 
 /** Evenly spaced frames covering the whole video (the "storyboard" sent with each instruction). */
 export function storyboardTimes(): number[] {
-  const dur = totalDuration(store.get().project);
+  const dur = contentDuration(store.get().project);
   if (dur <= 0) return [];
   const n = Math.max(3, Math.min(8, Math.round(dur / 5)));
   return Array.from({ length: n }, (_, i) => (dur * (i + 0.5)) / n);
@@ -108,13 +111,73 @@ export async function executeTool(name: string, input: Input): Promise<ToolOutpu
     case "set_format":
       A.setFormat(input as Parameters<typeof A.setFormat>[0]);
       return `Formato: ${store.get().project.aspect}, encuadre ${store.get().project.fit}.`;
+    case "add_voiceover": {
+      const lang = input.language === "en" || input.language === "es" ? input.language : undefined;
+      const original = ["mantener", "bajar", "silenciar"].includes(String(input.original_audio))
+        ? (input.original_audio as OriginalAudio)
+        : undefined;
+      const text = typeof input.text === "string" ? input.text.trim() : "";
+      if (text) {
+        const { end, lines } = await narrateText(text, {
+          start: typeof input.start === "number" ? input.start : 0,
+          lang,
+          original,
+          subtitles: input.subtitles !== false,
+        });
+        return [
+          `Listo: voz en off agregada, termina en el segundo ${end.toFixed(1)}${input.subtitles !== false ? " (con subtítulos sincronizados)" : ""}.`,
+          "Cuándo suena cada frase (úsalo para ubicar los elementos animados y las imágenes):",
+          ...lines.map((l) => `[${l.start.toFixed(1)}–${l.end.toFixed(1)} s] ${l.text}`),
+        ].join("\n");
+      }
+      const n = await narrateSubtitles({ lang, original });
+      return `Listo: la voz lee ${n} frases de los subtítulos.`;
+    }
+    case "add_motion": {
+      const id = A.addMotion(input);
+      return `Elemento animado agregado [${id}].`;
+    }
+    case "set_background": {
+      const b = A.setBackground(input as Parameters<typeof A.setBackground>[0]);
+      return `Fondo: ${b.style}, base ${b.base}, acento ${b.accent}.`;
+    }
+    case "apply_style": {
+      const st = await applyEditStyle(String(input.style ?? ""), { brandColors: input.brand_colors === true });
+      return `Estilo «${st.name}» aplicado: títulos ${st.titleFont}, textos ${st.bodyFont}, acento ${st.usedAccent}, subtítulos ${st.subtitles.preset}. Usá estos sonidos: «${st.sounds.appear}» al aparecer cada elemento, «${st.sounds.transition}» en cada corte, «${st.sounds.emphasis}» en el momento más fuerte; transiciones «${st.transitions}»; música «${st.music}». Notas: ${st.notes}`;
+    }
+    case "add_generated_music": {
+      const r = await addGeneratedMusic(input as Parameters<typeof addGeneratedMusic>[0]);
+      return `Música original «${r.label}» agregada (${r.duration.toFixed(1)} s, ${r.bpm} BPM: un pulso cada ${r.beat.toFixed(2)} s, volumen ${r.volume}).`;
+    }
+    case "save_version": {
+      const v = await saveVersion(typeof input.name === "string" ? input.name : undefined);
+      return `Versión guardada: «${v.name}». Versiones: ${store.get().versions.map((x) => x.name).join(", ")}.`;
+    }
+    case "add_transitions": {
+      const n = A.addTransitions(input as Parameters<typeof A.addTransitions>[0]);
+      return n ? `Transiciones puestas en ${n} cortes.` : "Hay un solo clip: no hay cortes donde poner transiciones.";
+    }
     case "set_video_volume":
       A.setVideoVolume(Number(input.volume ?? 1));
       return "Volumen actualizado.";
+    case "select_brand": {
+      const name = String(input.name ?? "");
+      const b = findBrandByName(name);
+      if (!b) {
+        const names = store.get().brands.map((x) => `"${x.name}"`).join(", ");
+        return names
+          ? `No hay una marca guardada llamada "${name}". Marcas guardadas: ${names}. Si es una marca nueva, el cliente la crea en la pestaña 🎨 Marca.`
+          : "El cliente no tiene marcas guardadas. Puede crearlas en la pestaña 🎨 Marca.";
+      }
+      chooseProjectBrand(b.id!);
+      return `Marca del proyecto: "${b.name}".\n${describeBrand(b)}`;
+    }
     case "apply_brand": {
       const brand = store.get().brand;
       if (!brand?.name && !brand?.logo)
-        return "El cliente todavía no cargó su kit de marca. Pídele que lo complete en la pestaña 🎨 Marca.";
+        return store.get().brands.length
+          ? `Este proyecto no tiene marca elegida. Marcas guardadas: ${store.get().brands.map((b) => `"${b.name}"`).join(", ")}. Pregúntale al cliente para cuál es (o usa select_brand si ya lo dijo).`
+          : "El cliente todavía no cargó ninguna marca. Pídele que la cree en la pestaña 🎨 Marca.";
       await applyBrand(brand, {
         logo: input.include_logo !== false,
         logoPosition: (["top-left", "top-right", "bottom-left", "bottom-right"] as const).find((x) => x === input.logo_position),

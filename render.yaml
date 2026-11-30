@@ -45,7 +45,17 @@ services:
       - key: TRIAL_AI_LIMIT
         value: "20"
 
-      # Claves secretas: las pasa la socia (están en su proyecto de Vercel)
+      # Soporte: WhatsApp del botón "Ayuda" del editor
+      - key: NEXT_PUBLIC_SUPPORT_WHATSAPP
+        value: "5492216826109"
+
+      # Claves secretas (se cargan en Render; ver editor/CONFIGURACION.md)
+      # ADMIN_PASSWORD: contraseña del panel /editor/admin (la inventás vos)
+      - key: ADMIN_PASSWORD
+        sync: false
+      # Opcional: voces naturales (elevenlabs.io). Si queda vacía se usa la voz gratuita del navegador
+      - key: ELEVENLABS_API_KEY
+        sync: false
       - key: ANTHROPIC_API_KEY
         sync: false
       - key: NEXT_PUBLIC_SUPABASE_URL

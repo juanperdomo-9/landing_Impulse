@@ -1,5 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { guardAi } from "@/lib/aiGuard";
+import { getAiRules } from "@/lib/aiRules";
 import { AI_TOOLS, SYSTEM_PROMPT } from "@/lib/aiTools";
 
 export const runtime = "nodejs";
@@ -8,15 +9,26 @@ export const maxDuration = 300;
 // Claude Haiku: muy económico (fracciones de centavo por instrucción).
 // Para máxima calidad en pedidos complejos se puede usar "claude-opus-5-5".
 const MODEL = process.env.CLAUDE_MODEL || "claude-haiku-5-5";
+// "Director mode": building a whole video (or several versions) goes to a more capable model, which
+// has much better visual and editorial judgment. DIRECTOR_MODEL=off turns it off.
+const DIRECTOR_MODEL = (process.env.DIRECTOR_MODEL ?? "claude-sonnet-5-5").trim();
+const DIRECTOR_ON = !!DIRECTOR_MODEL && DIRECTOR_MODEL !== "off";
+const DIRECTOR_CREDITS = Math.max(1, Number(process.env.DIRECTOR_CREDITS || 3));
 
 // Limits for what the browser may send (the conversation history is built client-side).
 const MAX_BODY_CHARS = 8_000_000; // ~6 MB of images at most once base64-encoded
-const MAX_MESSAGES = 240; // 8 instructions x up to 25 messages each, as the browser keeps them
-const MAX_TEXT_CHARS = 300_000; // all text in the conversation (~75k tokens)
+const MAX_MESSAGES = 500; // 8 instructions x up to 61 messages each (30 AI steps), as the browser keeps them
+const MAX_TEXT_CHARS = 500_000; // all text in the conversation (~125k tokens)
 const MAX_IMAGES = 60; // the browser sends at most 50 (storyboard, new photos and frames the AI asked to see)
 const MAX_TOOL_RESULT_CHARS = 120_000; // a long transcript fits; a smuggled novel does not
 
 let client: Anthropic | null = null;
+
+// Models with preserved thinking: their reasoning blocks are tied to the exact conversation that
+// produced them. If anything earlier changes (a new deploy with updated instructions, edited AI
+// rules), drop those old blocks instead of failing the request.
+const withFallbacks = (model: string) => /claude-(sonnet|opus)-5-5|claude-fable-5-[12]/.test(model);
+const boundThinking = (model: string) => /claude-(haiku|sonnet|opus)-5-5|claude-(fable|mythos)-5-[12]/.test(model);
 
 type Block = Anthropic.Beta.BetaContentBlockParam;
 
@@ -85,7 +97,7 @@ export async function POST(req: Request) {
   if (raw.length > MAX_BODY_CHARS) {
     return Response.json({ error: "La conversación es demasiado grande. Recarga el asistente para empezar una nueva." }, { status: 413 });
   }
-  let body: { messages?: Anthropic.Beta.BetaMessageParam[] };
+  let body: { messages?: Anthropic.Beta.BetaMessageParam[]; director?: boolean };
   try {
     body = JSON.parse(raw);
   } catch {
@@ -99,19 +111,42 @@ export async function POST(req: Request) {
   // tool results are part of the same instruction. Every request (follow-ups included) also counts
   // toward a monthly cap of calls in guardAi, so a forged follow-up cannot be used for free.
   const last = messages[messages.length - 1];
-  const isNewInstruction = Array.isArray(last.content) && last.content.some((b) => b.type === "text");
-  const guard = await guardAi(isNewInstruction);
+  const isNewInstruction =
+    last?.role === "user" && Array.isArray(last.content) && last.content.some((b) => b.type === "text");
+  const director = DIRECTOR_ON && body.director === true;
+  const model = director ? DIRECTOR_MODEL : MODEL;
+  const guard = await guardAi(isNewInstruction ? (director ? DIRECTOR_CREDITS : 1) : false);
   if (guard instanceof Response) return guard;
   const usage = guard.usage;
 
+  const rules = await getAiRules();
   client ??= new Anthropic();
   try {
     const stream = client.beta.messages.stream({
-      model: MODEL,
+      model,
+      ...(boundThinking(model)
+        ? {
+            betas: [
+              "thinking-binding-controls-2026-08-01",
+              // if the stronger models decline a request, the API retries it on a fallback model
+              ...(withFallbacks(model) ? ["server-side-fallback-2026-07-01"] : []),
+            ],
+            thinking: { type: "adaptive" as const, block_binding: { prefix_mismatch_behavior: "drop_block" as const } },
+            ...(withFallbacks(model) ? { fallbacks: "default" as const } : {}),
+          }
+        : {}),
       max_tokens: 32000,
       // a bit more thinking gives noticeably better editing judgment at a small extra cost
       output_config: { effort: "high" },
-      system: SYSTEM_PROMPT,
+      system: rules
+        ? [
+            { type: "text", text: SYSTEM_PROMPT },
+            {
+              type: "text",
+              text: `## Reglas del estudio\nReglas de edición definidas por el equipo de Impulsa Studio. Tienen prioridad sobre el criterio general de arriba (pero nunca sobre lo que el cliente pide explícitamente):\n${rules}`,
+            },
+          ]
+        : SYSTEM_PROMPT,
       // eager streaming: inputs are small but arrive sooner; the browser validates them
       tools: AI_TOOLS.map((t) => ({ ...t, eager_input_streaming: true })),
       cache_control: { type: "ephemeral" },
@@ -126,7 +161,7 @@ export async function POST(req: Request) {
         refused: true,
       });
     }
-    return Response.json({ content: msg.content, stop_reason: msg.stop_reason, usage });
+    return Response.json({ content: msg.content, stop_reason: msg.stop_reason, usage, director });
   } catch (error) {
     if (error instanceof Anthropic.AuthenticationError) {
       return Response.json({ error: "La clave de la API de Claude no es válida." }, { status: 500 });

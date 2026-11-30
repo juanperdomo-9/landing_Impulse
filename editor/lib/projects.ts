@@ -1,12 +1,12 @@
 "use client";
 
-import { withBase } from "./paths";
+import { withBase } from "@/lib/paths";
 import { idbAll, idbDelete, idbGet, idbPut, MEDIA, PROJECTS } from "./idb";
 import { probeFile } from "./media";
 import { getPlayer } from "./player";
-import { emptyProject } from "./project";
+import { contentDuration, emptyProject } from "./project";
 import { store } from "./store";
-import type { Asset, AssetMeta, Project, Segment } from "./types";
+import type { Asset, AssetMeta, Project, ProjectVersion, Segment } from "./types";
 
 /**
  * Saved projects. The edit (timeline, texts, subtitles, transcripts…) is saved to the account when
@@ -19,6 +19,8 @@ export interface ProjectData {
   assets: AssetMeta[];
   transcripts: Record<string, Segment[]>;
   activeRefs: string[];
+  versions?: ProjectVersion[];
+  activeVersion?: string | null;
 }
 
 export interface ProjectSummary {
@@ -55,6 +57,8 @@ function currentData(): ProjectData {
     assets: [...s.assets.map(meta), ...s.missingAssets],
     transcripts: s.transcripts,
     activeRefs: s.activeRefs,
+    versions: s.versions,
+    activeVersion: s.activeVersion,
   };
 }
 
@@ -67,7 +71,7 @@ export async function saveCurrentProject(): Promise<"cuenta" | "dispositivo"> {
   let thumb: string | null = null;
   try {
     const shot = getPlayer()?.snapshot(240);
-    if (shot && s.project.clips.length) thumb = `data:image/jpeg;base64,${shot}`;
+    if (shot && contentDuration(s.project) > 0) thumb = `data:image/jpeg;base64,${shot}`;
   } catch {
     /* canvas not ready */
   }
@@ -86,20 +90,46 @@ export async function saveCurrentProject(): Promise<"cuenta" | "dispositivo"> {
   return "dispositivo";
 }
 
-/** Projects of the account, or of this device when accounts are not available. */
-export async function listProjects(): Promise<{ projects: ProjectSummary[]; where: "cuenta" | "dispositivo" }> {
+/**
+ * Projects of the account plus the ones saved on this device. Projects that only exist on this device
+ * (made before the account could save them) are uploaded to the account so they show up everywhere.
+ */
+export async function listProjects(): Promise<{
+  projects: ProjectSummary[];
+  where: "cuenta" | "dispositivo";
+  problem?: string;
+}> {
+  const local = await idbAll<LocalRecord>(PROJECTS).catch(() => [] as LocalRecord[]);
+  let cloud: ProjectSummary[] | null = null;
+  let problem: string | undefined;
   try {
     const res = await fetch(withBase("/api/projects"), { cache: "no-store" });
-    if (res.ok) return { projects: (await res.json()).projects, where: "cuenta" };
+    const body = await res.json().catch(() => ({}));
+    if (res.ok) cloud = body.projects ?? [];
+    else if (res.status !== 404 && res.status !== 401) problem = body.error || `Error ${res.status}`;
   } catch {
-    /* fall back to this device */
+    /* offline: this device only */
   }
-  const local = await idbAll<LocalRecord>(PROJECTS).catch(() => []);
+
+  if (cloud) {
+    const ids = new Set(cloud.map((p) => p.id));
+    const onlyHere = local.filter((l) => !ids.has(l.id));
+    // upload in the background (best effort)
+    for (const l of onlyHere)
+      fetch(withBase(`/api/projects/${l.id}`), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: l.name, data: l.data, thumb: l.thumb }),
+      }).catch(() => undefined);
+    const merged = [...cloud, ...onlyHere.map(({ id, name, thumb, updated_at }) => ({ id, name, thumb, updated_at }))];
+    return { projects: merged.sort((a, b) => b.updated_at.localeCompare(a.updated_at)), where: "cuenta" };
+  }
   return {
     projects: local
       .map(({ id, name, thumb, updated_at }) => ({ id, name, thumb, updated_at }))
       .sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
     where: "dispositivo",
+    problem,
   };
 }
 
@@ -173,6 +203,9 @@ export async function openProject(id: string): Promise<boolean> {
       missingAssets: missing,
       transcripts: rec.data.transcripts ?? {},
       activeRefs: rec.data.activeRefs ?? [],
+      versions: rec.data.versions ?? [],
+      started: true,
+      activeVersion: rec.data.activeVersion ?? null,
       selection: null,
       past: [],
       future: [],

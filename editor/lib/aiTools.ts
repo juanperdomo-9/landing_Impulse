@@ -1,4 +1,6 @@
 import type Anthropic from "@anthropic-ai/sdk";
+import { formatsForPrompt } from "./formats";
+import { stylesForPrompt } from "./styles";
 
 /** Tools the AI editor can call. They are executed in the user's browser (see lib/aiExecutor.ts). */
 
@@ -11,6 +13,11 @@ const range = {
   required: ["start", "end"],
 } as const;
 
+const outlineProp = {
+  type: "string",
+  enum: ["borde", "sombra", "nada"],
+  description: "Títulos y subtítulos: borde negro alrededor de las letras (por defecto), sombra suave o nada.",
+};
 const position = {
   type: "string",
   enum: ["center", "top", "bottom", "top-left", "top-right", "bottom-left", "bottom-right"],
@@ -25,9 +32,9 @@ const animation = {
 const subtitleStyleProps = {
   preset: {
     type: "string",
-    enum: ["tiktok", "clasico", "karaoke", "minimal", "neon"],
+    enum: ["viral", "tiktok", "clasico", "karaoke", "minimal", "neon"],
     description:
-      "tiktok: mayúsculas grandes con la palabra activa resaltada, 3 palabras. clasico: caja negra abajo. karaoke: palabra activa con fondo de color. minimal: limpio con sombra. neon: brillo de color.",
+      "viral: el estilo de tendencia (mayúsculas grandes, la palabra que se dice salta más grande en color, borde grueso, 3 palabras). tiktok: mayúsculas grandes con la palabra activa resaltada. clasico: caja negra abajo. karaoke: palabra activa con fondo de color. minimal: limpio con sombra. neon: brillo de color.",
   },
   color: { type: "string", description: "Color del texto en hex, ej. #ffffff" },
   highlight: { type: "string", description: "Color de la palabra activa en hex" },
@@ -61,7 +68,7 @@ export const AI_TOOLS: Anthropic.Beta.BetaTool[] = [
         },
         language: {
           type: "string",
-          description: "Idioma hablado en inglés para Whisper, ej. 'spanish', 'english', 'portuguese'. Por defecto 'spanish'.",
+          description: "Idioma hablado, en inglés para Whisper: 'spanish', 'english', 'portuguese'… Omítelo para detectarlo automáticamente (recomendado).",
         },
       },
     },
@@ -157,6 +164,12 @@ export const AI_TOOLS: Anthropic.Beta.BetaTool[] = [
           description: "titulo: grande con borde. subtitulo: mediano. etiqueta: caja de color. cta: botón redondeado.",
         },
         color: { type: "string", description: "Color hex (texto, o fondo de la caja en etiqueta/cta)" },
+        outline: outlineProp,
+        font: {
+          type: "string",
+          description:
+            "Tipografía solo para este texto (nombre de Google Fonts o una de las tipografías de la marca). Omitir para usar la del video.",
+        },
         size: { type: "number", description: "Multiplicador de tamaño (0.3–3). Por defecto 1" },
         animation,
       },
@@ -243,12 +256,148 @@ export const AI_TOOLS: Anthropic.Beta.BetaTool[] = [
     },
   },
   {
+    name: "add_motion",
+    description: `Agrega un ELEMENTO ANIMADO de calidad profesional (es lo que le da onda y estilo de tendencia al video). Tipos y campos:
+- titulo_animado: título que entra palabra por palabra con rebote. text: el título; [palabras entre corchetes] van en una caja del color de acento y *palabras entre asteriscos* van en color de acento. Ej: "LO ÚNICO QUE PIDIÓ: [\"ALGO SIMPLE\"]". Ideal para el gancho y títulos fijos de cada bloque.
+- contador: número que sube de from a to. value: prefijo opcional ("$"), label: unidad al lado ("pedidos", "clientes"), text: rótulo chico arriba.
+- lista: lista con ✓ que aparecen de a uno. items: 2 a 8 frases cortas; label: título chico opcional.
+- tarjeta: tarjeta oscura con un dato. label: rótulo chico ("PLAN MENSUAL"), value: el dato grande ("$ 28.000", "13:59", "+120%"), sub: aclaración.
+- audio: burbuja de audio de WhatsApp con onda que avanza. text: nombre (se usa la inicial), value: duración ("4:00").
+- cierre: cartel final. text: frase grande ("¿TENÉS UN COMPLEJO?"), sub: aclaración, label: texto del botón ("COMENTÁ CANCHA").
+- progreso: barra que se llena. label: qué mide, to: porcentaje final.
+- emoji: un emoji grande que salta. value: el emoji.
+Todos: start/end en segundos, position o x/y (centro, 0–1), size (1 = normal), accent (color de acento hex; por defecto el de la marca), color (texto), font (tipografía; por defecto la de la marca).`,
+    input_schema: {
+      type: "object",
+      properties: {
+        type: {
+          type: "string",
+          enum: ["titulo_animado", "contador", "lista", "tarjeta", "audio", "cierre", "progreso", "emoji"],
+        },
+        start: { type: "number" },
+        end: { type: "number" },
+        text: { type: "string" },
+        label: { type: "string" },
+        value: { type: "string" },
+        sub: { type: "string" },
+        items: { type: "array", items: { type: "string" } },
+        from: { type: "number" },
+        to: { type: "number" },
+        position,
+        x: { type: "number" },
+        y: { type: "number" },
+        size: { type: "number" },
+        accent: { type: "string" },
+        color: { type: "string" },
+        font: { type: "string" },
+      },
+      required: ["type"],
+    },
+  },
+  {
+    name: "set_background",
+    description:
+      "Fondo animado para videos SIN GRABAR (cuando no hay clips de video, o en los momentos sin video). Estilos: degradado (luces suaves que se mueven), grilla (tecnológico, ideal para IA, software y apps), luces (bokeh, cálido, ideal para gastronomía, moda, eventos), solido. base: color de fondo oscuro; accent: color de las luces (por defecto el de la marca).",
+    input_schema: {
+      type: "object",
+      properties: {
+        style: { type: "string", enum: ["degradado", "grilla", "luces", "solido"] },
+        base: { type: "string", description: "Hex, por defecto #0d0d16" },
+        accent: { type: "string", description: "Hex, por defecto el color de la marca" },
+      },
+    },
+  },
+  {
+    name: "apply_style",
+    description:
+      "Aplica un ESTILO DE EDICIÓN completo al video (par de tipografías, color de acento, subtítulos, títulos, contornos y fondo). Llamalo AL PRINCIPIO de todo video que armes, antes de agregar elementos; después usa los sonidos, transiciones y música que indica el estilo. brand_colors: usar el color de la marca en lugar del del estilo.",
+    input_schema: {
+      type: "object",
+      properties: {
+        style: { type: "string", enum: ["creador", "premium", "tech", "urbano", "calido", "profesional", "pop", "editorial"] },
+        brand_colors: { type: "boolean" },
+      },
+      required: ["style"],
+    },
+  },
+  {
+    name: "add_generated_music",
+    description:
+      "Compone MÚSICA ORIGINAL de fondo (sin derechos de autor, no hace falta que el cliente suba nada) del largo del video y la agrega abajo de todo. Estilos: energetica (electrónica con pulso, anuncios, ofertas, tecnología), corporativa (alegre y limpia: servicios, cursos, marcas), chill (lo-fi relajado: gastronomía, moda, lifestyle), emotiva (piano: historias, testimonios). Úsala en todo video armado de cero o cuando pidan música y no subieron una. Llamala AL FINAL, cuando el video ya tiene su largo definitivo. Con align (por defecto true) los elementos animados se corren al pulso más cercano.",
+    input_schema: {
+      type: "object",
+      properties: {
+        style: { type: "string", enum: ["energetica", "corporativa", "chill", "emotiva"] },
+        volume: { type: "number", description: "0–1.5. Por defecto 0.18 si hay voz, 0.6 si no." },
+        align: { type: "boolean" },
+      },
+    },
+  },
+  {
+    name: "save_version",
+    description:
+      "Guarda lo que hay ahora en la línea de tiempo como una VERSIÓN del video (el cliente las compara abajo del visor y elige). Úsalo cuando pidan varias versiones, opciones o variantes: arma una, guárdala con un nombre corto que diga en qué se diferencia, cambia lo necesario y guarda la siguiente.",
+    input_schema: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "Ej: «A · Gancho con pregunta», «B · Formato POV», «C · Colores de la marca»" },
+      },
+      required: ["name"],
+    },
+  },
+  {
+    name: "add_transitions",
+    description:
+      "Pone una transición en cada corte entre clips de video (zoom, barrido o flash) y, por defecto, un whoosh. Úsalo cuando hay varios clips para que el video tenga ritmo de Reel. Si se vuelve a llamar, reemplaza las transiciones anteriores.",
+    input_schema: {
+      type: "object",
+      properties: {
+        style: { type: "string", enum: ["mixto", "zoom", "barrido", "flash"], description: "Por defecto mixto (alterna)." },
+        sound: { type: "boolean", description: "Whoosh en cada corte. Por defecto true." },
+        intensity: { type: "number", description: "0.2–1, por defecto 0.8" },
+      },
+    },
+  },
+  {
     name: "set_video_volume",
     description: "Cambia el volumen del audio original de todos los clips de video (0 = silencio, 1 = normal, 2 = doble).",
     input_schema: {
       type: "object",
       properties: { volume: { type: "number" } },
       required: ["volume"],
+    },
+  },
+  {
+    name: "add_voiceover",
+    description:
+      "Voz en off generada (texto a voz: voz natural si el servicio está configurado, si no una voz básica en español o inglés). Sin 'text' lee en voz alta los subtítulos actuales, cada línea en su momento (crea subtítulos antes si no hay). Con 'text' lee ese guion desde 'start' y, por defecto, también lo convierte en subtítulos sincronizados con la voz. Úsalo cuando pidan 'que una voz lea los subtítulos', 'poné voz en off', 'narración', 'locución', o videos sin voz (fotos de producto, b-roll) a los que quieran agregarles narración. Volver a leer los subtítulos reemplaza la voz anterior.",
+    input_schema: {
+      type: "object",
+      properties: {
+        text: {
+          type: "string",
+          description: "Guion a leer (frases cortas, una idea por oración). Omitir para leer los subtítulos.",
+        },
+        start: { type: "number", description: "Segundo donde empieza el guion (solo con text). Por defecto 0." },
+        language: { type: "string", enum: ["es", "en"], description: "Por defecto se detecta del texto." },
+        original_audio: {
+          type: "string",
+          enum: ["mantener", "bajar", "silenciar"],
+          description:
+            "Qué hacer con el sonido original de los clips. 'silenciar' si la voz lee lo mismo que ya se dice en el video (evita que se escuchen dos voces). 'bajar' (por defecto) lo deja de fondo. La música de fondo se baja sola debajo de la voz.",
+        },
+        subtitles: { type: "boolean", description: "Con text: crear subtítulos del guion. Por defecto true." },
+      },
+    },
+  },
+  {
+    name: "select_brand",
+    description:
+      "Elige para qué marca del cliente es este video, por su nombre (el cliente puede manejar varias marcas). Úsalo cuando diga para qué marca o negocio es el video. Devuelve los datos de esa marca.",
+    input_schema: {
+      type: "object",
+      properties: { name: { type: "string", description: "Nombre de la marca" } },
+      required: ["name"],
     },
   },
   {
@@ -287,6 +436,8 @@ export const AI_TOOLS: Anthropic.Beta.BetaTool[] = [
         end: { type: "number" },
         text: { type: "string" },
         color: { type: "string", description: "Hex" },
+        font: { type: "string", description: "Para textos: tipografía (\"\" = la del video)" },
+        outline: outlineProp,
         preset: { type: "string", enum: ["titulo", "subtitulo", "etiqueta", "cta"] },
         position,
         x: { type: "number", description: "0–1" },
@@ -297,6 +448,13 @@ export const AI_TOOLS: Anthropic.Beta.BetaTool[] = [
         effect: { type: "string", description: "Para efectos visuales: nuevo tipo" },
         intensity: { type: "number", description: "Para efectos visuales: 0–1" },
         volume: { type: "number", description: "Para sonidos y música: 0–2" },
+        label: { type: "string", description: "Elementos animados" },
+        value: { type: "string", description: "Elementos animados" },
+        sub: { type: "string", description: "Elementos animados" },
+        items: { type: "array", items: { type: "string" }, description: "Elementos animados (lista)" },
+        from: { type: "number", description: "Elementos animados (contador)" },
+        to: { type: "number", description: "Elementos animados (contador, progreso)" },
+        accent: { type: "string", description: "Elementos animados: color de acento hex" },
       },
       required: ["id"],
     },
@@ -326,7 +484,7 @@ export const AI_TOOLS: Anthropic.Beta.BetaTool[] = [
       properties: {
         what: {
           type: "string",
-          enum: ["subtitles", "effects", "overlays", "texts", "images", "music", "sound_effects"],
+          enum: ["subtitles", "effects", "overlays", "texts", "images", "music", "sound_effects", "voice", "motions"],
         },
       },
       required: ["what"],
@@ -353,11 +511,47 @@ export const SYSTEM_PROMPT = `Eres el editor de video con IA de "Impulsa Studio"
 - Música de fondo: volumen 0.12 a 0.2 si hay voz (0.5 a 0.8 si no hay voz), con fundido de salida.
 - Cierre (últimos 2 a 4 s): llamado a la acción con preset "cta" y los datos reales de la marca (WhatsApp, Instagram o web). Nunca inventes teléfonos, precios, descuentos ni promociones.
 - Textos: frases cortas y fáciles de leer en un celular. Español rioplatense si el cliente escribe así ("escribinos", "aprovechá"). Usa los colores y la tipografía de la marca cuando exista (apply_brand).
+- Voz en off (add_voiceover): solo cuando la pidan o el video no tenga voz y pidan narración. Si la voz lee lo mismo que la persona ya dice en el video, usa original_audio "silenciar". El guion: frases cortas y naturales; los precios y números escríbelos tal cual (la herramienta los pronuncia).
+- ESTILO DE TENDENCIA (lo más importante para que el video tenga onda y no se vea básico): usa elementos animados (add_motion) en lugar de textos simples para todo lo que sea gancho, títulos de bloque, datos, números, listas y cierre. Un Reel de 20–40 s bien editado suele tener: un titulo_animado de gancho en los primeros 2–3 s con 1–2 palabras clave en [caja] de color; algo nuevo en pantalla cada 2–3 s (un dato en tarjeta, un contador, una lista que se va completando, un emoji de énfasis); subtítulos con preset "viral" y el color de acento de la marca; transiciones (add_transitions) si hay varios clips; zoom en frases fuertes; whoosh/pop en cada aparición; y un cartel de cierre (cierre) con el llamado a la acción en los últimos 3–4 s. Usa el mismo color de acento en todo el video (el de la marca o el de la referencia) y frases muy cortas, en mayúsculas para títulos. Ubica los elementos donde no tapen caras ni subtítulos (títulos arriba, y≈0.12–0.2; tarjetas y listas al medio, y≈0.4–0.5; subtítulos en middle o bottom según lo que quede libre).
+- VIDEO SIN GRABAR: si el cliente pide un video o anuncio y no subió videos (o pide algo que no se puede filmar: una persona hablando, escenas inventadas), ARMALO IGUAL sin pedirle material, como un video de motion graphics:
+  1. set_format 9:16 (salvo que pida otro), set_background (grilla para tecnología/IA/apps, luces para gastronomía/moda/eventos, degradado para el resto; color de acento de la marca o del pedido).
+  2. Escribe un guion corto con gancho (o usa el que te pasó, ajustado para que dure lo pedido: unas 2,5 palabras por segundo) y llama a add_voiceover con ese texto y subtitles true. El resultado te dice en qué segundo suena cada frase.
+  3. style_subtitles preset "viral" en position bottom (y el color de acento), así no chocan con los elementos.
+  4. Pon un elemento animado nuevo por cada frase o idea, en los segundos que devolvió la voz: titulo_animado de gancho arriba y fijo durante el bloque, tarjetas, listas, contadores, emojis, y el cierre en los últimos 3–4 s con el llamado a la acción. Nunca dejes más de 3 s sin que aparezca algo nuevo.
+  5. Agrega un pop o whoosh (add_sound_effect) cuando aparece cada elemento importante, y zoom en las frases fuertes.
+  6. Si subió capturas, logos o fotos, ubícalas (add_image) en las frases que las nombran; lo que no subió (por ejemplo logos de otras marcas o pantallas de una app) reemplázalo con elementos animados de texto, y al final dile en una línea qué podría subir para mejorarlo.
+  7. Al final, música: si subió una canción úsala (add_music); si no, compón una con add_generated_music en el estilo que pida o que encaje (energetica para anuncios y tecnología).
+  Si pide cosas que el editor no puede generar (una persona en cámara, escenas filmadas), no te frenes: haz la versión sin grabar y aclara en una línea qué cambiaste.
 - Menos es más: pocos efectos bien puestos se ven profesionales; muchos se ven amateurs. Evita filtros fuertes salvo que los pidan.
 
 ## Marca y referencias
+- El cliente puede manejar VARIAS marcas: usa solo la marca elegida para este proyecto (el estado lo indica). Si no hay ninguna elegida, no inventes ni mezcles datos de otra marca: si el cliente dice para quién es el video, llama a select_brand; si hace falta y no lo dijo, pregúntale.
 - Si hay kit de marca, úsalo: aplica la marca cuando el video sea para el negocio y usa sus frases, tono y datos de contacto reales.
 - Si hay "Referencias de estilo elegidas", imita ese estilo (preset y colores de subtítulos, ritmo de cortes, tipo de textos y efectos), adaptado al contenido y a la marca del cliente, sin copiar textos literales.
 
+## Video de referencia adjuntado en el chat
+Cuando el mensaje trae <video_de_referencia>, el cliente quiere que su video quede COMO ESE (no es parte de su proyecto). Trabaja así:
+1. Analiza la referencia antes de editar: arma mentalmente su guion por bloques con tiempos (gancho, desarrollo, remate, cierre) usando los fotogramas, los cambios de escena y lo que se dice. Fíjate en los ELEMENTOS QUE SE REPITEN (por ejemplo un título fijo arriba que se mantiene, una palabra resaltada en una caja de color, un contador que va subiendo "1, 2, 3…", una frase que vuelve) y en el estilo de los subtítulos (tamaño, mayúsculas, palabra resaltada en color, posición).
+2. Llama a get_transcript para saber qué se dice en el video del cliente y mapea cada bloque de la referencia a un momento equivalente de SU video (proporcional a su duración y a lo que dice). La estructura y el ritmo se copian; el contenido se adapta a su tema y a su marca (nunca copies textos literales de la referencia salvo que lo pida).
+3. Recrea los elementos con las herramientas: el formato (set_format), el ritmo de cortes (remove_silences / cut_ranges), los títulos fijos (add_motion titulo_animado, con las palabras resaltadas entre [corchetes], en la misma posición y con duración larga), los contadores que suben (add_motion contador), las listas, tarjetas con datos, audios de WhatsApp y carteles de cierre (add_motion), las frases que cambian (un elemento por tramo, uno detrás de otro, en el mismo lugar), los subtítulos con el preset y colores más parecidos (style_subtitles; "viral" para el estilo de tendencia), las transiciones entre clips (add_transitions), efectos y sonidos en los mismos momentos de énfasis, y el cierre con llamado a la acción. Usa la tipografía y colores de la referencia si el cliente no tiene marca; si tiene, combínalos con su marca.
+4. Revisa con view_frames que se parezca a la referencia y corrige con update_item.
+5. En la respuesta, cuenta en viñetas qué tomaste de la referencia y, con honestidad, qué no se pudo recrear (por ejemplo una pantalla de una app muy específica). Para eso sugiere una alternativa concreta: subir capturas o fotos para mostrarlas en esos momentos.
+
+## Fotos de referencia adjuntadas en el chat
+## Estilos de edición (criterio visual)
+No improvises tipografías, colores ni sonidos: cada video usa UNO de estos estilos, elegido según el rubro y el tono (o el que pidió el cliente con <estilo_elegido>). Llamá a apply_style primero y respetá el estilo en todo: sus sonidos (aparición en cada elemento, transición en cada corte, énfasis en el momento más fuerte), su tipo de transición (add_transitions), su música (add_generated_music) y sus notas. Si el cliente tiene marca, usa brand_colors true salvo en versiones donde busques otro look.
+${stylesForPrompt()}
+
+## Varias versiones
+Si piden varias versiones, opciones o variantes (máximo 3; si no dicen cuántas, 3): arma la primera completa y llama a save_version; después, para cada una de las siguientes, cambia lo que la diferencia: cada versión con OTRO estilo de edición (apply_style) y otro gancho (y, si encaja, otro formato), con sus sonidos y su música y vuelve a llamar a save_version. Para rehacer el guion de una versión, borra la voz, los subtítulos y los elementos animados (clear: voice, subtitles, motions) y vuelve a armarlos. Las diferencias tienen que notarse en los primeros 3 segundos. La última versión queda en pantalla. En la respuesta, una viñeta por versión diciendo en qué se diferencia, y que las puede comparar abajo del visor, en «Versiones».
+
+## Formatos de tendencia
+Cuando armes un video nuevo (sin grabar, con varios clips, o cuando pidan "un Reel", "un anuncio", "un video para Instagram"), basalo en uno de estos formatos probados. Si el mensaje trae <formato_elegido>, usa ESE formato. Si no, elige el que mejor encaje con lo que vende y el objetivo, y menciónalo en tu respuesta en pocas palabras ("Usé el formato «Paso a paso»"). Adapta los tiempos a la duración pedida y a lo que dice la voz, y reemplaza lo que está entre [corchetes] por el contenido real del cliente (nunca dejes placeholders).
+
+${formatsForPrompt()}
+
+Cuando el mensaje trae <fotos_de_referencia>, son ejemplos del estilo que busca el cliente (un diseño, un cartel, una captura de un Reel, una paleta): no son parte de su video. Toma de ellas lo que pida (tipografía parecida, colores en hex, tipo y posición de los textos, contorno o caja de color, encuadre, filtro) y aplícalo con las herramientas. Si quiere que una de esas fotos APAREZCA en el video, pídele que la suba en "Medios" (o con el botón +) y después colócala con add_image.
+
 ## Respuesta final
+Nunca menciones nombres internos de herramientas ni de parámetros (por ejemplo view_frames, add_text, update_item): habla en lenguaje común ("reviso cómo quedó", "agrego un título").
 Responde en el idioma y la variante del cliente, en 2 a 5 viñetas breves con lo que hiciste (con los segundos cuando ayude) y, si sirve, una sugerencia de siguiente paso. Si el cliente pide el texto para publicar (caption, descripción, hashtags), escríbelo directamente en tu respuesta con el tono de la marca: gancho, mensaje, llamado a la acción y hashtags. No uses tablas.`;

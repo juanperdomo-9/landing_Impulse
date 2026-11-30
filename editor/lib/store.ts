@@ -2,7 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 import { emptyProject } from "./project";
-import type { Asset, AssetMeta, BrandKit, Project, Segment, Selection } from "./types";
+import type { Asset, AssetMeta, BrandKit, Project, ProjectVersion, Segment, Selection, StyleRef } from "./types";
 
 export interface EditorState {
   project: Project;
@@ -12,9 +12,21 @@ export interface EditorState {
   time: number;
   playing: boolean;
   busy: string | null; // long-running task message
+  /** brand of the open project (one of `brands`), or null when none was chosen */
   brand: BrandKit | null;
+  /** every brand saved by the client */
+  brands: BrandKit[];
+  /** style references (Referencias tab), shared by all brands */
+  refs: StyleRef[];
   /** ids of the style references chosen for the current video */
   activeRefs: string[];
+  /** the start screen ("¿Qué video querés crear?") was left: creating, editing by hand or opening a project */
+  started: boolean;
+  /** simple = video + chat; avanzado = all the manual tools and the timeline */
+  mode: "simple" | "avanzado";
+  /** saved variants of this video and the one being edited */
+  versions: ProjectVersion[];
+  activeVersion: string | null;
   /** when set, the next tap on the video preview picks a color for this field */
   eyedropper: { id: string; apply: (hex: string) => void } | null;
   /** saved project currently open */
@@ -38,7 +50,13 @@ let state: EditorState = {
   playing: false,
   busy: null,
   brand: null,
+  brands: [],
+  refs: [],
   activeRefs: [],
+  versions: [],
+  activeVersion: null,
+  started: false,
+  mode: "simple",
   eyedropper: null,
   projectId: null,
   projectName: "Proyecto sin título",

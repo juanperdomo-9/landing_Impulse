@@ -5,7 +5,7 @@ import { getPlayer } from "@/lib/player";
 import { clipDur, clipStarts, contentDuration } from "@/lib/project";
 import { store, useEditor } from "@/lib/store";
 import type { Project, Selection } from "@/lib/types";
-import { EFFECT_LABELS } from "@/lib/types";
+import { EFFECT_LABELS, MOTION_LABELS } from "@/lib/types";
 
 type Kind = NonNullable<Selection>["kind"];
 const LABEL_W_DESKTOP = 92;
@@ -84,6 +84,30 @@ export default function Timeline({ mobile = false }: { mobile?: boolean }) {
         })),
     },
     {
+      title: mobile ? "Títulos" : "Títulos ✨",
+      items: (project.motions ?? [])
+        .filter((m) => m.type === "titulo_animado")
+        .map((m) => ({
+          id: m.id,
+          kind: "motion" as const,
+          start: m.start,
+          end: m.end,
+          label: `✨ ${m.text ?? ""}`,
+          color: "#6d28d9",
+        })),
+    },
+    {
+      title: "Animados",
+      items: (project.motions ?? []).filter((m) => m.type !== "titulo_animado").map((m) => ({
+        id: m.id,
+        kind: "motion" as const,
+        start: m.start,
+        end: m.end,
+        label: `✨ ${m.text || m.value || m.label || MOTION_LABELS[m.type]}`,
+        color: "#7c3aed",
+      })),
+    },
+    {
       title: mobile ? "Subs" : "Subtítulos",
       items: project.cues.map((c) => ({
         id: c.id,
@@ -110,6 +134,12 @@ export default function Timeline({ mobile = false }: { mobile?: boolean }) {
       items: project.audio
         .filter((a) => a.kind === "music")
         .map((a) => ({ id: a.id, kind: "audio", start: a.start, end: a.start + a.duration, label: `♪ ${a.name}`, color: "#7a6a1f" })),
+    },
+    {
+      title: "Voz",
+      items: project.audio
+        .filter((a) => a.kind === "voice")
+        .map((a) => ({ id: a.id, kind: "audio", start: a.start, end: a.start + a.duration, label: `🗣️ ${a.name}`, color: "#1f6a7a" })),
     },
     {
       title: "Sonidos",
@@ -187,7 +217,7 @@ export default function Timeline({ mobile = false }: { mobile?: boolean }) {
               ))}
             </div>
           </div>
-          {rows.map((row) => (
+          {rows.filter((row, i) => i === 0 || row.items.length > 0).map((row) => (
             <div key={row.title} className="flex h-9 border-b border-[#1c1c29]">
               <div
                 style={{ width: LABEL_W }}
@@ -259,6 +289,8 @@ function shiftItem(p: Project, it: Item, mode: "move" | "resize", dt: number): P
       return { ...p, cues: p.cues.map(mv) };
     case "effect":
       return { ...p, effects: p.effects.map(mv) };
+    case "motion":
+      return { ...p, motions: (p.motions ?? []).map(mv) };
     case "audio":
       return {
         ...p,
