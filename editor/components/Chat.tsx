@@ -45,6 +45,7 @@ function suggestionsFor(p: { clips: number; cues: number; content: boolean; vers
 
 const TOOL_LABELS: Record<string, string> = {
   get_transcript: "Leyendo lo que se dice en el video",
+  add_voiceover: "Grabando la voz en off",
   add_subtitles: "Generando subtítulos",
   style_subtitles: "Ajustando estilo de subtítulos",
   edit_subtitle_text: "Corrigiendo subtítulos",
