@@ -678,6 +678,7 @@ export function describeProject(): string {
   const refs = describeActiveRefs();
   if (refs) L.push(refs);
   L.push(`Formato: ${p.aspect} (encuadre: ${p.fit}). Duración total: ${totalDuration(p).toFixed(2)}s. Cabezal en ${s.time.toFixed(2)}s.`);
+  if (p.cover?.title) L.push(`Portada: segundo ${p.cover.t.toFixed(1)}, título "${p.cover.title}", estilo ${p.cover.style}, título ${p.cover.position}.`);
   L.push("\nMedios subidos:");
   if (!s.assets.length) L.push("  (ninguno)");
   for (const a of s.assets) {

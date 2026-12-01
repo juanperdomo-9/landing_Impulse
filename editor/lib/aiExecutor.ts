@@ -5,6 +5,7 @@ import { applyEditStyle } from "./applyStyle";
 import { applyBrand, chooseProjectBrand, describeBrand, findBrandByName } from "./brand";
 import { addGeneratedMusic, WHISPER_MODELS } from "./media";
 import { getPlayer } from "./player";
+import { setCover } from "./cover";
 import { contentDuration } from "./project";
 import { store } from "./store";
 import { saveVersion } from "./versions";
@@ -195,6 +196,18 @@ export async function executeTool(name: string, input: Input): Promise<ToolOutpu
       const ids = (Array.isArray(input.ids) ? input.ids : []).map(String);
       const n = A.deleteItems(ids);
       return n ? `${n} elemento(s) eliminado(s).` : "No encontré esos ids.";
+    }
+    case "make_cover": {
+      const dur = contentDuration(store.get().project);
+      if (dur <= 0) return "Todavía no hay video para hacer la portada.";
+      const t = Math.min(Math.max(0, Number(input.time) || 0), Math.max(0, dur - 0.05));
+      const title = String(input.title ?? "").trim().slice(0, 90);
+      if (!title) return "Falta el título de la portada.";
+      const style = (["impacto", "caja", "limpio"] as const).find((x) => x === input.style) ?? "impacto";
+      const position = (["arriba", "centro", "abajo"] as const).find((x) => x === input.position) ?? "abajo";
+      setCover({ t, title, subtitle: typeof input.subtitle === "string" ? input.subtitle.trim().slice(0, 80) : "", style, position });
+      window.dispatchEvent(new Event("impulsa-cover"));
+      return `Portada lista: segundo ${t.toFixed(1)}, título "${title}", estilo ${style}, título ${position}. Se abrió para que el cliente la vea y la descargue (botón «Portada» de arriba).`;
     }
     case "undo": {
       const steps = Math.min(20, Math.max(1, Math.round(Number(input.steps ?? 1)) || 1));

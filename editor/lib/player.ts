@@ -428,6 +428,34 @@ export class Player {
   }
 
   /**
+   * One moment of the edited video at full size (used for the cover). `clean` hides the subtitles,
+   * so the cover's own title is the only big text.
+   */
+  async frameCanvas(t: number, clean = true): Promise<HTMLCanvasElement> {
+    const p = clean ? { ...this.project, cues: [] } : this.project;
+    const { w, h } = canvasSize(p.aspect);
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const hit = clipAt(p, t);
+    let video: HTMLVideoElement | null = null;
+    if (hit) {
+      video = await this.snapVideo(hit.clip.assetId);
+      if (video) {
+        const target = hit.clip.in + (t - hit.start);
+        await new Promise<void>((res) => {
+          const done = () => res();
+          video!.addEventListener("seeked", done, { once: true });
+          video!.currentTime = Math.min(Math.max(0, target), Math.max(0, (video!.duration || target) - 0.05));
+          setTimeout(done, 2500);
+        });
+      }
+    }
+    drawFrame(canvas.getContext("2d")!, { project: p, t, W: w, H: h, video, images: this.images });
+    return canvas;
+  }
+
+  /**
    * Renders the edited video (with texts, subtitles and effects) at the given timeline times,
    * without touching playback. Used so the AI can "see" the whole video.
    */

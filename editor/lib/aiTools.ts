@@ -469,6 +469,22 @@ Todos: start/end en segundos, position o x/y (centro, 0–1), size (1 = normal),
     },
   },
   {
+    name: "make_cover",
+    description:
+      "Arma la PORTADA del video (la imagen que se ve antes de darle play en Reels, TikTok y YouTube): un momento del video, sin subtítulos, con un título grande en los colores y la tipografía de la marca. Úsala cuando pidan 'portada', 'miniatura', 'thumbnail', 'tapa' o 'cover'. Elegí el momento más atractivo de la tira de fotogramas (cara expresiva, producto bien visible, nada borroso; si dudás, usá view_frames para mirar). El título: gancho corto que genere curiosidad, 2 a 7 palabras, en el idioma del cliente; poné entre [corchetes] la palabra clave para que vaya en el color de la marca. Después avisale al cliente que la ve y la descarga con el botón «Portada» de arriba.",
+    input_schema: {
+      type: "object",
+      properties: {
+        time: { type: "number", description: "Segundo del video que se usa como imagen" },
+        title: { type: "string", description: "Título gancho; [palabras entre corchetes] en el color de la marca" },
+        subtitle: { type: "string", description: "Texto chico opcional debajo del título (ej. 'Parte 1', '@marca')" },
+        style: { type: "string", enum: ["impacto", "caja", "limpio"], description: "impacto: título sobre degradé oscuro (por defecto); caja: cada línea en una caja del color de la marca; limpio: solo texto con sombra" },
+        position: { type: "string", enum: ["arriba", "centro", "abajo"], description: "Dónde va el título: donde no tape la cara ni el producto" },
+      },
+      required: ["time", "title"],
+    },
+  },
+  {
     name: "undo",
     description: "Deshace los últimos cambios del proyecto (los tuyos o los del usuario). Úsalo cuando pidan 'deshacé eso' o 'volvé como estaba'.",
     input_schema: {
@@ -554,4 +570,6 @@ Cuando el mensaje trae <fotos_de_referencia>, son ejemplos del estilo que busca 
 
 ## Respuesta final
 Nunca menciones nombres internos de herramientas ni de parámetros (por ejemplo view_frames, add_text, update_item): habla en lenguaje común ("reviso cómo quedó", "agrego un título").
+Portada: si el cliente pide la portada (o miniatura, tapa, thumbnail), usá make_cover. Cuando armes un video completo desde cero, al final sugerile en una línea que le podés armar la portada (no la hagas sin que la pida).
+
 Responde en el idioma y la variante del cliente, en 2 a 5 viñetas breves con lo que hiciste (con los segundos cuando ayude) y, si sirve, una sugerencia de siguiente paso. Si el cliente pide el texto para publicar (caption, descripción, hashtags), escríbelo directamente en tu respuesta con el tono de la marca: gancho, mensaje, llamado a la acción y hashtags. No uses tablas.`;

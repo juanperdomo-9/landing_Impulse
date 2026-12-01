@@ -71,6 +71,7 @@ const TOOL_LABELS: Record<string, string> = {
   update_item: "Ajustando un elemento",
   delete_items: "Quitando elementos",
   undo: "Deshaciendo cambios",
+  make_cover: "Armando la portada",
   clear: "Limpiando elementos",
 };
 

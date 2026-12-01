@@ -262,6 +262,22 @@ export interface Project {
   styleId?: string;
   /** animated background, shown where there is no video (videos made without footage) */
   background?: Background;
+  /** cover image (thumbnail) for Reels / TikTok / YouTube, made from one moment of the video */
+  cover?: Cover;
+}
+
+export type CoverStyle = "impacto" | "caja" | "limpio";
+
+export interface Cover {
+  /** moment of the video used as the picture (seconds) */
+  t: number;
+  /** big title; [words in brackets] go in the brand color */
+  title: string;
+  subtitle?: string;
+  style: CoverStyle;
+  position: "arriba" | "centro" | "abajo";
+  /** show the brand logo (when the brand has one) */
+  logo?: boolean;
 }
 
 /** A saved variant of the edit ("Versión A", "Versión B"…), to compare and choose. */

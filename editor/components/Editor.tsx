@@ -13,6 +13,7 @@ import type { Aspect, Fit } from "@/lib/types";
 import { useIsMobile } from "@/lib/useIsMobile";
 import { withBase } from "@/lib/paths";
 import Chat from "./Chat";
+import CoverButton from "./CoverButton";
 import ExportButton from "./ExportButton";
 import BrandLogo from "./BrandLogo";
 import { IconFolder, IconGift, IconPen, IconRedo, IconSliders, IconSparkle, IconTimeline, IconUndo, IconUser } from "./Icons";
@@ -313,6 +314,7 @@ export default function Editor({ account, projectId }: { account?: EditorAccount
         <button className={`btn !hidden ${advanced && started ? "md:!inline-flex" : ""}`} onClick={() => setChatOpen((v) => !v)} aria-label="Asistente IA">
           <IconSparkle /> <span className="hidden md:inline">Asistente IA</span>
         </button>
+        {started && <CoverButton disabled={!hasAssets} />}
         {started && <ExportButton disabled={!hasAssets} />}
         {account?.trialDaysLeft != null && (
           <button
