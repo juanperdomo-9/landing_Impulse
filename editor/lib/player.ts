@@ -16,6 +16,14 @@ interface VideoSlot {
  * Each video asset gets two <video> elements so the next clip can be pre-seeked while the
  * current one plays (seamless cuts).
  */
+/** Thrown by exportVideo when the user presses "Detener". */
+export class ExportCancelled extends Error {
+  constructor() {
+    super("Exportación cancelada");
+    this.name = "ExportCancelled";
+  }
+}
+
 export class Player {
   canvas: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D;
@@ -260,67 +268,128 @@ export class Player {
   }
   private lastFrame = 0;
 
-  /** Real-time export: plays the whole timeline while recording canvas + mixed audio. */
+  /** Formats to record in, best first. avc1.640028 = H.264 High level 4.0, enough for 1080x1920
+   * (the baseline 3.0 profile "avc1.42E01E" only goes up to SD and makes some encoders fail). */
+  private static readonly MIMES = [
+    "video/mp4;codecs=avc1.640028,mp4a.40.2",
+    "video/mp4;codecs=avc1.4D4028,mp4a.40.2",
+    "video/webm;codecs=vp9,opus",
+    "video/webm;codecs=vp8,opus",
+    "video/webm",
+  ];
+  /** Formats that already failed on this device (not tried again until the page reloads). */
+  private badMimes = new Set<string>();
+  private exportCancelled = false;
+
+  /**
+   * Real-time export: plays the whole timeline while recording canvas + mixed audio.
+   * If the recorder fails halfway (some video encoders do), it starts over with the next format.
+   */
   async exportVideo(onProgress: (p: number) => void): Promise<{ blob: Blob; ext: string }> {
-    this.pause();
-    const ctx = this.ensureAudio();
-    this.recordDest = ctx.createMediaStreamDestination();
-    this.master!.connect(this.recordDest);
-    this.monitor!.gain.value = 0; // mute speakers while exporting
-
-    const mimes = [
-      "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
-      "video/mp4",
-      "video/webm;codecs=vp9,opus",
-      "video/webm;codecs=vp8,opus",
-      "video/webm",
-    ];
-    const mime = mimes.find((m) => MediaRecorder.isTypeSupported(m)) ?? "";
-    const stream = new MediaStream([
-      ...this.canvas.captureStream(30).getVideoTracks(),
-      ...this.recordDest.stream.getAudioTracks(),
-    ]);
-    const rec = new MediaRecorder(stream, {
-      mimeType: mime || undefined,
-      videoBitsPerSecond: 8_000_000,
-    });
-    const chunks: Blob[] = [];
-    rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
-
-    // prime first clip
-    this.seek(0);
-    const first = this.slotFor(0);
-    if (first) {
-      first.el.currentTime = this.project.clips[0].in;
-      await new Promise((r) => setTimeout(r, 400));
+    this.exportCancelled = false;
+    const candidates = Player.MIMES.filter((m) => MediaRecorder.isTypeSupported(m) && !this.badMimes.has(m));
+    if (!candidates.length) candidates.push("");
+    let lastError: Error | null = null;
+    for (const mime of candidates) {
+      try {
+        return await this.recordOnce(mime, onProgress);
+      } catch (e) {
+        if (this.exportCancelled) throw new ExportCancelled();
+        lastError = e as Error;
+        if (mime) this.badMimes.add(mime);
+        onProgress(0); // next format: start the progress bar over
+      }
     }
-
-    const done = new Promise<void>((resolve) => {
-      this.onEnd = resolve;
-    });
-    rec.start(500);
-    this.play();
-    const timer = setInterval(() => onProgress(this.time / Math.max(0.01, this.duration)), 250);
-    await done;
-    clearInterval(timer);
-    await new Promise((r) => setTimeout(r, 300));
-    const stopped = new Promise((r) => (rec.onstop = r));
-    rec.stop();
-    await stopped;
-    this.onEnd = null;
-    this.master!.disconnect(this.recordDest);
-    this.recordDest = null;
-    this.monitor!.gain.value = 1;
-    onProgress(1);
-    const type = rec.mimeType || mime || "video/webm";
-    return { blob: new Blob(chunks, { type }), ext: type.includes("mp4") ? "mp4" : "webm" };
+    throw lastError ?? new Error("Este navegador no puede grabar el video.");
   }
 
-  cancelExport() {
-    if (this.onEnd) {
+  private async recordOnce(mime: string, onProgress: (p: number) => void): Promise<{ blob: Blob; ext: string }> {
+    this.pause();
+    const ctx = this.ensureAudio();
+    const dest = ctx.createMediaStreamDestination();
+    this.recordDest = dest;
+    this.master!.connect(dest);
+    this.monitor!.gain.value = 0; // mute speakers while exporting
+
+    const stream = new MediaStream([...this.canvas.captureStream(30).getVideoTracks(), ...dest.stream.getAudioTracks()]);
+    const chunks: Blob[] = [];
+    const state: { failure: Error | null } = { failure: null };
+    let timer: ReturnType<typeof setInterval> | null = null;
+    let rec: MediaRecorder | null = null;
+    try {
+      rec = new MediaRecorder(stream, { mimeType: mime || undefined, videoBitsPerSecond: 8_000_000 });
+      const r = rec;
+      r.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+      const stopped = new Promise<void>((res) => (r.onstop = () => res()));
+
+      // prime first clip
+      this.seek(0);
+      const first = this.slotFor(0);
+      if (first) {
+        first.el.currentTime = this.project.clips[0].in;
+        await new Promise((res) => setTimeout(res, 400));
+      }
+
+      // ends when the timeline reaches the end, the user presses "Detener", or the recorder fails
+      const done = new Promise<void>((resolve) => {
+        this.onEnd = resolve;
+        r.onerror = (e) => {
+          state.failure = (e as Event & { error?: Error }).error ?? new Error("Falló la grabación del video.");
+          resolve();
+        };
+        // the recorder stopped on its own before the end (encoder crash without an error event)
+        r.addEventListener("stop", () => {
+          if (!state.failure && this.playing) state.failure = new Error("La grabación se cortó antes del final.");
+          resolve();
+        });
+      });
+      r.start(500);
+      this.play();
+      timer = setInterval(() => onProgress(Math.min(0.99, this.time / Math.max(0.01, this.duration))), 250);
+      await done;
       this.pause();
-      this.onEnd();
+      clearInterval(timer);
+      timer = null;
+
+      if (r.state !== "inactive") {
+        await new Promise((res) => setTimeout(res, 300));
+        r.stop();
+      }
+      // never wait forever for the recorder
+      await Promise.race([stopped, new Promise((res) => setTimeout(res, 4000))]);
+
+      if (this.exportCancelled) throw new ExportCancelled();
+      if (state.failure) throw state.failure;
+      if (!chunks.length) throw new Error("No se grabó nada.");
+      onProgress(1);
+      const type = (r.mimeType || mime || "video/webm").split(";")[0];
+      return { blob: new Blob(chunks, { type }), ext: type.includes("mp4") ? "mp4" : "webm" };
+    } finally {
+      if (timer) clearInterval(timer);
+      if (rec && rec.state !== "inactive") {
+        try {
+          rec.stop();
+        } catch {
+          /* already stopped */
+        }
+      }
+      stream.getTracks().forEach((t) => t.stop());
+      this.onEnd = null;
+      try {
+        this.master!.disconnect(dest);
+      } catch {
+        /* already disconnected */
+      }
+      this.recordDest = null;
+      this.monitor!.gain.value = 1;
     }
+  }
+
+  /** "Detener": stops the export and discards it. */
+  cancelExport() {
+    this.exportCancelled = true;
+    this.pause();
+    this.onEnd?.();
   }
 
   /** Snapshot of the current frame (used to show the AI what the video looks like). */

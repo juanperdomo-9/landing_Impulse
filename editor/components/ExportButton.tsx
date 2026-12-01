@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { reportError } from "@/lib/reportError";
 import { exportFileName } from "@/lib/actions";
-import { getPlayer } from "@/lib/player";
+import { ExportCancelled, getPlayer } from "@/lib/player";
 import { contentDuration } from "@/lib/project";
 import PublishPanel from "./PublishPanel";
 import { store, useEditor } from "@/lib/store";
@@ -55,6 +55,7 @@ export default function ExportButton({ disabled }: { disabled: boolean }) {
       const file = new File([blob], name, { type });
       setResult({ url: URL.createObjectURL(file), name, file });
     } catch (e) {
+      if (e instanceof ExportCancelled) return; // "Detener"
       reportError("exportar", e);
       store.set({ toast: `No se pudo exportar: ${(e as Error).message}` });
     } finally {
