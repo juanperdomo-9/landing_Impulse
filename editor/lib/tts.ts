@@ -18,8 +18,6 @@ const VOICE_MODELS: Record<VoiceLang, string> = {
   en: "Xenova/mms-tts-eng",
 };
 
-const isPhone = () => typeof navigator !== "undefined" && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
-
 // ---------- worker ----------
 
 type Out = { audio: Float32Array; sampling_rate: number };
@@ -61,7 +59,9 @@ function synthesize(texts: string[], lang: VoiceLang): Promise<Out[]> {
   const id = ++reqId;
   return new Promise((resolve, reject) => {
     pending.set(id, { resolve, reject });
-    getWorker().postMessage({ id, texts, model: VOICE_MODELS[lang], dtype: isPhone() ? "q8" : "fp32" });
+    // the light version (38 MB instead of 114 MB) everywhere: the first download is 3 times faster and the
+    // voice sounds practically the same
+    getWorker().postMessage({ id, texts, model: VOICE_MODELS[lang], dtype: "q8" });
   });
 }
 
