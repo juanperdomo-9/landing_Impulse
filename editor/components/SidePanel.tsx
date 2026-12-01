@@ -704,7 +704,7 @@ function VoiceSection() {
               {v.info ? ` (${v.info})` : ""}
             </option>
           ))}
-          <option value="free">Voz básica gratis (suena robótica)</option>
+          <option value="free">Voz gratis: Daniela (acento argentino)</option>
         </select>
       )}
       {hasClips && (
@@ -729,7 +729,7 @@ function VoiceSection() {
           : "Empieza donde está el cursor y también crea los subtítulos. Los precios y números se leen solos."}{" "}
         {premium
           ? `Voz natural: usa 1 crédito de IA cada ${info?.charsPerCredit ?? 200} letras (un video de 40 s ≈ 3 créditos).`
-          : "Voz básica gratuita (español o inglés); la primera vez se descarga a tu navegador."}
+          : "Voz gratis con acento argentino. La primera vez se descarga a tu navegador (unos 110 MB, puede tardar unos minutos); después es al instante."}
       </p>
       {err && <p className="text-xs text-red-400">{err}</p>}
     </div>

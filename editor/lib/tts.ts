@@ -8,15 +8,10 @@ import { uid } from "./project";
 import { store } from "./store";
 import type { AudioItem, Cue } from "./types";
 
-/** Voice-over ("texto a voz"): reads the subtitles or a script aloud, fully in the browser. */
+/** Voice-over ("texto a voz"): reads the subtitles or a script aloud, fully in the browser (public/tts-worker.js). */
 
 export type VoiceLang = "es" | "en";
 export type OriginalAudio = "mantener" | "bajar" | "silenciar";
-
-const VOICE_MODELS: Record<VoiceLang, string> = {
-  es: "Xenova/mms-tts-spa",
-  en: "Xenova/mms-tts-eng",
-};
 
 // ---------- worker ----------
 
@@ -59,9 +54,8 @@ function synthesize(texts: string[], lang: VoiceLang): Promise<Out[]> {
   const id = ++reqId;
   return new Promise((resolve, reject) => {
     pending.set(id, { resolve, reject });
-    // the light version (38 MB instead of 114 MB) everywhere: the first download is 3 times faster and the
-    // voice sounds practically the same
-    getWorker().postMessage({ id, texts, model: VOICE_MODELS[lang], dtype: "q8" });
+    // the worker uses the Argentine Piper voice ("Daniela"), or the basic MMS voice if Piper can't load
+    getWorker().postMessage({ id, texts, lang });
   });
 }
 
